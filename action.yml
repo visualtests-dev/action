@@ -1,0 +1,73 @@
+name: visualtests
+description: Upload screenshots to visualtests, compare them with your baseline, and link to the review.
+author: visualtests
+branding:
+  icon: eye
+  color: purple
+
+inputs:
+  suite:
+    description: >-
+      The name of this set of screenshots, such as `pages` or `components`. Each suite has its own
+      baseline and its own check on pull requests.
+    required: true
+  path:
+    description: The folder of screenshots to upload, relative to `working-directory`.
+    required: false
+    default: test-results
+  fail-on-changes:
+    description: >-
+      Fail this step while the build has changes waiting for review (`true` or `false`). Failed
+      builds fail the step either way.
+    required: false
+    default: "false"
+  shard:
+    description: >-
+      This job's shard of a sharded test run, as Playwright writes it: `1/4` to `4/4`. Every shard
+      of the run uploads to one build. Leave empty when the tests aren't sharded.
+    required: false
+    default: ""
+  nonce:
+    description: >-
+      Joins uploads from different jobs into one build. Only needed when shards run as separate
+      jobs rather than legs of one matrix job; give every shard the same value, with
+      `github.run_attempt` in it so that a re-run starts a new build.
+    required: false
+    default: ""
+  timeout:
+    description: How many minutes to wait for the comparison before moving on (the build carries on).
+    required: false
+    default: "10"
+  working-directory:
+    description: The folder to run in, for a project that isn't at the repository root.
+    required: false
+    default: "."
+  api-url:
+    description: The visualtests API. Leave the default unless you were given another.
+    required: false
+    default: https://api.visualtests.dev
+
+outputs:
+  build-url:
+    description: The page to review the build on (the pull request's page for a pull request).
+  build-id:
+    description: The build's id.
+  build-number:
+    description: The build's number in this repository.
+  status:
+    description: >-
+      The build's status: passed, changes_requested, accepted, rejected, failed, expired,
+      superseded, pending (waiting for other shards) or one still being compared; `error` when
+      nothing was uploaded.
+  changed:
+    description: How many screenshots changed.
+  added:
+    description: How many screenshots are new.
+  removed:
+    description: How many screenshots are gone.
+  unchanged:
+    description: How many screenshots are unchanged.
+
+runs:
+  using: node24
+  main: dist/index.mjs
