@@ -5721,12 +5721,30 @@ const CreditEntrySchema = object({
 		"purchase",
 		"grant",
 		"refund",
-		"dispute"
+		"dispute",
+		"expiry"
 	]),
-	/** The change to the paid balance: positive for purchases and grants, negative for reversals. */
+	/** The change to the paid balance: positive for purchases and grants, negative for reversals and expiry. */
 	credits: number$1().int(),
 	created_at: number$1().int(),
 	/** A grant's reason, or what a reversal was for. */
+	reason: string().nullable()
+});
+/**
+* Paid credits from one purchase or grant: a lot. Each expires on its own date (a purchase 12 months
+* after it was bought, a grant when staff chose, or never), and builds use the lot closest to
+* expiry first.
+*/
+const CreditLotSchema = object({
+	kind: _enum(["purchase", "grant"]),
+	/** What the lot started with. */
+	credits: number$1().int().positive(),
+	/** What is left of it: refunds, use and expiry take it down. */
+	remaining: Count,
+	created_at: number$1().int(),
+	/** When what is left expires; null for a grant that never does. */
+	expires_at: number$1().int().nullable(),
+	/** A purchase's pack, or a grant's reason. */
 	reason: string().nullable()
 });
 const BillingSummarySchema = object({
@@ -5767,7 +5785,21 @@ const BillingSummarySchema = object({
 	/** Whether the Stripe customer portal (receipts, saved cards) can be opened: after the first purchase. */
 	portal: boolean(),
 	packs: array(CreditPackSchema),
-	/** The latest purchases, grants and reversals, newest first. */
+	/** The lots with credits left, the one used next first: the soonest to expire. */
+	lots: array(CreditLotSchema),
+	/**
+	* Paid credits that expire within 30 days (the first reminder) and when the first of them do,
+	* and `overdue`: credits past their expiry that the daily job hasn't written off yet (it does
+	* at its next run with a quiet ledger). Null when there are neither.
+	*/
+	expiring_soon: object({
+		credits: Count,
+		first_expires_at: number$1().int().nullable(),
+		overdue: Count
+	}).nullable(),
+	/** Whether the buyer is emailed before credits expire here: false where billing email is off. */
+	reminders: boolean(),
+	/** The latest purchases, grants, reversals and expiries, newest first. */
 	entries: array(CreditEntrySchema)
 });
 const CheckoutRequestSchema = object({ pack: string().min(1).max(100) });
@@ -5776,7 +5808,12 @@ const RedirectSchema = object({ url: string().url() });
 const GrantCreditsSchema = object({
 	credits: number$1().int().positive().max(1e8),
 	/** Why, for the ledger: a partner, a pilot, a goodwill credit. */
-	reason: string().trim().min(3).max(500)
+	reason: string().trim().min(3).max(500),
+	/**
+	* When the grant's credits expire: this many months from now (12 unless said, as a purchase's
+	* do), or `"never"`, which has to be asked for.
+	*/
+	expires_after_months: union([number$1().int().min(1).max(120), literal("never")]).default(12)
 });
 const GrantResultSchema = object({
 	org: object({
@@ -6157,6 +6194,24 @@ const PullViewSchema = object({
 	updated_at: number$1().int(),
 	suites: array(SuiteSummarySchema),
 	progress: ReviewProgressSchema
+});
+/**
+* One suite's base branch: its builds without a pull request on the suite's `base_branch` setting
+* (or, with none set, the branch its base-branch builds were uploaded as, `main` by default), which
+* pull requests are compared with.
+*/
+const BaselineViewSchema = object({
+	suite: string(),
+	/** The suite's base branch. */
+	branch: string(),
+	/**
+	* The newest base-branch build a pull request can compare with (passed, accepted or with changes
+	* requested); null before the base branch has one. It may be older than `REFERENCE_MAX_AGE_WEEKS`,
+	* when new builds no longer compare with it.
+	*/
+	baseline: BuildSchema.nullable(),
+	/** The newest `BASELINE_RECENT` base-branch builds, whatever their status, newest first. */
+	recent: array(BuildSchema)
 });
 /**
 * Organization-wide reads (`/v1/orgs/{org}/…`). Usage is summed from the usage database; pull
@@ -6631,7 +6686,18 @@ const DevRepositorySchema = object({
 	* Credits granted to a new organization, so local builds aren't refused for want of them
 	* (docs/billing.md). An organization that already exists keeps what it has. 0 grants none.
 	*/
-	credits: number$1().int().nonnegative().max(1e9).default(1e8)
+	credits: number$1().int().nonnegative().max(1e9).default(1e8),
+	/**
+	* People in the organization besides `dev`, each with a role, as if invited: local users with a
+	* made-up GitHub identity, whom the fake AuthKit lists. A viewer to sign in as, say. Under the
+	* fake AuthKit (and no real GitHub sign-in), adding any approves the organization for early
+	* access, so they're admitted. A
+	* role given again replaces the last.
+	*/
+	members: array(object({
+		login: string().regex(/^[a-z0-9-]{1,39}$/),
+		role: RoleSchema
+	})).max(20).default([])
 });
 const DevRepositoryCreatedSchema = object({
 	org_id: string(),
@@ -6811,6 +6877,16 @@ const pullsList = {
 	summary: "Pull requests with builds, most recently built first.",
 	access: "credential",
 	response: array(PullViewSchema),
+	status: [200],
+	errors: []
+};
+const baselinesList = {
+	id: "baselines.list",
+	method: "GET",
+	path: "/v1/baselines",
+	summary: "Each suite's base branch: the build pull requests compare with, and its newest builds.",
+	access: "credential",
+	response: array(BaselineViewSchema),
 	status: [200],
 	errors: []
 };
@@ -7017,6 +7093,8 @@ const endpoints = {
 	"repos.session.get": inRepository(sessionGet, "repos.session.get"),
 	"repos.pulls.list": inRepository(pullsList, "repos.pulls.list"),
 	"repos.pulls.get": inRepository(pullsGet, "repos.pulls.get"),
+	"baselines.list": baselinesList,
+	"repos.baselines.list": inRepository(baselinesList, "repos.baselines.list"),
 	"shards.register": {
 		id: "shards.register",
 		method: "POST",
