@@ -49,7 +49,9 @@ jobs:
 
 The action reads the branch, commit and pull request from the workflow, uploads only images
 visualtests hasn't seen, waits for the comparison, and prints a link to the review. The job summary
-shows the counts and the same link.
+shows the counts and the same link. When the build has no reference, the summary and check run
+explain what the service found when the build started. Check the reported suite and ancestor count
+if you expected an existing baseline.
 
 ## Permissions
 
