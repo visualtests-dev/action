@@ -7590,7 +7590,8 @@ const endpoints = {
 			"build_closed",
 			"shard_finalized",
 			"shard_inherited",
-			"too_many_screenshots"
+			"too_many_screenshots",
+			"manifest_budget_exceeded"
 		]
 	},
 	"packs.upload": {
@@ -9321,7 +9322,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.987b9303ad818f2f56d5fa0755d24d94d4c98f32", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.581ac0281cbb344beddc8f80929df177763d2699", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
