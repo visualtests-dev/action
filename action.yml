@@ -15,6 +15,13 @@ inputs:
     description: The folder of screenshots to upload, relative to `working-directory`.
     required: false
     default: test-results
+  require-sidecars:
+    description: Only upload images identified by visualtests metadata. Use for archived Playwright output.
+    default: "false"
+  allow-removals:
+    description: Allow this build to remove a large part of its reference suite.
+    required: false
+    default: "false"
   fail-on-changes:
     description: >-
       Fail this step while the build has changes waiting for review (`true` or `false`). Failed
@@ -45,7 +52,7 @@ inputs:
   api-url:
     description: The visualtests API. Leave the default unless you were given another.
     required: false
-    default: https://api.visualtests.dev
+    default: ""
 
 outputs:
   build-url:

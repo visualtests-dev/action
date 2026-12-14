@@ -94,6 +94,7 @@ jobs:
           shard: ${{ matrix.shard }}/${{ strategy.job-total }}
 ```
 
+A shard that captured no visual screenshots still finalizes and costs zero screenshots.
 Every shard must upload, or the build waits for the missing one: keep `if: ${{ !cancelled() }}` so a
 shard with a failing test still uploads its screenshots, and `fail-fast: false` so one failing shard
 doesn't cancel the others.
@@ -195,12 +196,14 @@ If you were given access to the visualtests staging environment, point the actio
 | ------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `suite`             | (required)                    | The name of this set of screenshots, such as `pages`. Each suite has its own baseline.                           |
 | `path`              | `test-results`                | The folder of screenshots, relative to `working-directory`.                                                      |
+| `require-sidecars`  | `false`                       | Only upload images listed by capture metadata. Enable this for copied or renamed Playwright output.              |
+| `allow-removals`    | `false`                       | Allow an intentional bulk removal. Set the same value on every shard.                                            |
 | `fail-on-changes`   | `false`                       | Fail the step while the build has changes waiting for review.                                                    |
 | `shard`             |                               | This job's shard, as Playwright writes it: `1/4` to `4/4`.                                                       |
 | `nonce`             |                               | Joins shards that run as separate jobs (not one matrix job) into one build; include `${{ github.run_attempt }}`. |
 | `timeout`           | `10`                          | Minutes to wait for the comparison. After that the step moves on and the build carries on.                       |
 | `working-directory` | `.`                           | The folder to run in.                                                                                            |
-| `api-url`           | `https://api.visualtests.dev` | The visualtests API. Leave it unless you were given another.                                                     |
+| `api-url`           | `https://api.visualtests.dev` | The API origin. Defaults to `VISUALTESTS_API` when set, then the hosted API.                                     |
 
 ## Outputs
 

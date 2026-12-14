@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { appendFile, readFile, readdir } from "node:fs/promises";
 import { promisify } from "node:util";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 // ../../packages/shared/src/api/endpoint.ts
 /** The path with its parameters filled in, each URI-encoded. */
 function endpointPath(endpoint, params = {}) {
@@ -5910,6 +5910,7 @@ const GitHubContextSchema = object({
 });
 const CreateBuildSchema = object({
 	suite: SuiteSchema,
+	allow_mass_removal: boolean().optional(),
 	commit: CommitShaSchema,
 	branch: BranchSchema,
 	base_branch: BranchSchema.optional(),
@@ -5941,7 +5942,7 @@ const CreateBuildSchema = object({
 	message: "rerun_of needs a nonce of this build's own, other than the one it names",
 	path: ["rerun_of"]
 });
-const RegisterShardSchema = object({ screenshots: array(ScreenshotEntrySchema).min(1).max(LIMITS.screenshotsPerBuild).refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length, "names must be unique") });
+const RegisterShardSchema = object({ screenshots: array(ScreenshotEntrySchema).max(LIMITS.screenshotsPerBuild).refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length, "names must be unique") });
 object({
 	version: literal(1),
 	images: array(object({
@@ -6114,6 +6115,13 @@ const BuildSchema = object({
 	finalized_at: number$1().int().nullable(),
 	completed_at: number$1().int().nullable()
 });
+/** Number of names present in the reference, including names absent from this build. */
+function referenceSize(counts) {
+	return counts.removed + counts.changed + counts.unchanged;
+}
+function removalWarning(counts) {
+	return `${counts.removed} of ${referenceSize(counts)} screenshots would be removed. Check for a filtered or incomplete run. If intended, approve the changes in the review or upload a new build with --allow-removals.`;
+}
 /** One screenshot's current decision. */
 const DecisionViewSchema = object({
 	name: string(),
@@ -6311,6 +6319,7 @@ const DiffSettingsSchema = object({
 });
 /** One suite's settings: the comparison settings, plus how its builds are accepted. */
 const SuiteSettingsSchema = DiffSettingsSchema.extend({
+	max_removed_ratio: number$1().min(0).max(1),
 	base_branch: string().min(1).max(255),
 	auto_accept_base_branch: boolean(),
 	/**
@@ -7536,6 +7545,61 @@ const LegacySidecarSchema = object({
 	version: literal(1),
 	screenshots: record(ScreenshotNameSchema, SidecarEntrySchema)
 });
+// ../../packages/client/src/retry.ts
+function httpDate(value, now) {
+	let canonical = value;
+	const old = /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2} GMT)$/.exec(value);
+	if (old) {
+		const [, , day, month, shortYear, time] = old;
+		const cutoff = new Date(now);
+		cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50);
+		const year = cutoff.getUTCFullYear() - (cutoff.getUTCFullYear() - Number(shortYear)) % 100;
+		const date = (y) => `${value.slice(0, 3)}, ${day} ${month} ${y} ${time}`;
+		canonical = date(year);
+		if (Date.parse(canonical) > cutoff.getTime()) canonical = date(year - 100);
+	} else canonical = value.replace(/^(\w{3}) (\w{3}) ([ \d]\d) (\d{2}:\d{2}:\d{2}) (\d{4})$/, (_all, weekday, month, day, time, year) => `${weekday}, ${day.trim().padStart(2, "0")} ${month} ${year} ${time} GMT`);
+	const date = new Date(canonical);
+	return date.toUTCString() === canonical ? date.getTime() : NaN;
+}
+function backoff(attempt, retryAfter, random = Math.random, now = Date.now) {
+	if (retryAfter !== null) {
+		if (/^\d+$/.test(retryAfter)) return Math.min(3e4, Number(retryAfter) * 1e3);
+		const current = now();
+		const at = httpDate(retryAfter, current);
+		if (Number.isFinite(at)) return Math.min(3e4, Math.max(0, at - current));
+	}
+	const ceiling = Math.min(500 * 2 ** (attempt - 1), 1e4);
+	return Math.round(ceiling * (1 + random()) / 2);
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Prepare each attempt before catching transport errors, so a credential refusal isn't retried. */
+async function retryFetch(fetch, url, init, options, networkError, prepare) {
+	const attempts = options.attempts ?? 7;
+	if (!Number.isSafeInteger(attempts) || attempts < 1) throw new RangeError("attempts must be a positive finite integer");
+	for (let attempt = 1;; attempt++) {
+		await prepare?.();
+		let retryAfter = null;
+		try {
+			const response = await fetch(url, init);
+			if (response.ok) return {
+				response,
+				attempt,
+				text: await response.text()
+			};
+			const transient = response.status >= 500 || response.status === 429 || response.status === 408 && options.retryRequestTimeout !== false;
+			if (attempt >= attempts || !transient) return {
+				response,
+				attempt,
+				text: ""
+			};
+			retryAfter = response.headers.get("retry-after");
+			await response.body?.cancel();
+		} catch (error) {
+			if (attempt >= attempts) throw networkError(error, attempt);
+		}
+		await (options.sleep ?? sleep)(backoff(attempt, retryAfter, options.random, options.now));
+	}
+}
 // ../../packages/client/src/api.ts
 /**
 * The Access service token from `VISUALTESTS_ACCESS_CLIENT_ID` and `VISUALTESTS_ACCESS_CLIENT_SECRET`,
@@ -7574,32 +7638,21 @@ var ApiError = class extends Error {
 		this.requestId = requestId;
 	}
 };
-const RETRYABLE = /* @__PURE__ */ new Set([
-	408,
-	429,
-	500,
-	502,
-	503,
-	504
-]);
 /**
-* The upload API. Every call is safe to repeat (builds are created with a nonce, packs are
-* content addressed, register and finalize are idempotent), so network errors, 429s and 5xx
-* responses are retried with backoff.
+* Retry reads and repeatable writes after transient failures. Builds use a nonce for retry
+* identity, packs are content addressed, and shard registration and finalization are idempotent.
 */
 var ApiClient = class {
 	baseUrl;
 	token;
 	fetch;
-	attempts;
-	sleep;
+	retry;
 	access;
 	constructor(options) {
 		this.baseUrl = options.baseUrl.replace(/\/+$/, "");
 		this.token = options.token;
 		this.fetch = options.fetch ?? fetch;
-		this.attempts = options.attempts ?? 5;
-		this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+		this.retry = options;
 		this.access = options.access;
 	}
 	/**
@@ -7619,7 +7672,8 @@ var ApiClient = class {
 				"content-type": endpoint.upload.contentType
 			}
 		});
-		return this.request(endpoint.method, path, "body" in endpoint ? { json: body } : {});
+		const repeatable = endpoint.method === "GET" || endpoint.method === "PUT" || id === "shards.register" || id === "shards.finalize" || id === "builds.create" && body.nonce !== void 0;
+		return this.request(endpoint.method, path, "body" in endpoint ? { json: body } : {}, repeatable);
 	}
 	createBuild(body) {
 		return this.call("builds.create", { body });
@@ -7673,64 +7727,64 @@ var ApiClient = class {
 	pull(pr) {
 		return this.call("pulls.get", { params: { pr } });
 	}
-	async request(method, path, options) {
+	async request(method, path, options, repeatable = true) {
 		const headers = {
 			...options.headers,
 			...accessHeaders(this.access)
 		};
-		const token = typeof this.token === "function" ? await this.token() : this.token;
-		if (token) headers.authorization = `Bearer ${token}`;
+		const token = this.token;
+		if (typeof token === "string" && token) headers.authorization = `Bearer ${token}`;
 		let body = options.body;
 		if (options.json !== void 0) {
 			headers["content-type"] = "application/json";
 			body = JSON.stringify(options.json);
 		}
-		for (let attempt = 1;; attempt++) {
-			let response;
-			try {
-				response = await this.fetch(`${this.baseUrl}${path}`, {
-					method,
-					headers,
-					body,
-					redirect: "manual"
-				});
-			} catch (error) {
-				if (attempt >= this.attempts) throw error;
-				await this.sleep(backoff(attempt, null));
-				continue;
-			}
-			if (response.type === "opaqueredirect" || response.status >= 300 && response.status < 400) {
-				await response.body?.cancel();
-				const location = response.headers.get("location");
-				throw new ApiError(response.status, "redirected", `${method} ${path} was redirected${location ? ` to ${location}` : ""} instead of answered: check --api is the visualtests API, and, behind Cloudflare Access, set VISUALTESTS_ACCESS_CLIENT_ID and VISUALTESTS_ACCESS_CLIENT_SECRET`);
-			}
-			if (response.ok) return await this.json(response, method, path);
-			if (RETRYABLE.has(response.status) && attempt < this.attempts) {
-				await response.body?.cancel();
-				await this.sleep(backoff(attempt, response.headers.get("retry-after")));
-				continue;
-			}
-			const requestId = response.headers.get("x-request-id") ?? void 0;
-			const error = await response.json().catch(() => null);
-			throw new ApiError(response.status, error?.error?.code ?? "http_error", error?.error?.message ?? `${method} ${path} failed with ${response.status}`, error?.error?.details, requestId);
+		const target = URL.parse(`${this.baseUrl}${path}`);
+		const origin = target?.origin ?? "the configured API";
+		const operation = `${method} ${path.split("?")[0]}`;
+		const { response, text } = await retryFetch(this.fetch, `${this.baseUrl}${path}`, {
+			method,
+			headers,
+			body,
+			redirect: "manual"
+		}, repeatable ? this.retry : { attempts: 1 }, (error, attempts) => {
+			const cause = error?.cause?.code;
+			const detail = typeof cause === "string" && /^[A-Z0-9_]+$/.test(cause) ? cause : "network error";
+			return new ApiError(0, "unreachable", `could not reach ${origin} (${operation}): ${detail} after ${attempts} attempt${attempts === 1 ? "" : "s"}. Check --api / VISUALTESTS_API includes https:// and is reachable from this runner.`);
+		}, typeof token === "function" ? async () => {
+			headers.authorization = `Bearer ${await token()}`;
+		} : void 0);
+		if (response.type === "opaqueredirect" || response.status >= 300 && response.status < 400) {
+			await response.body?.cancel();
+			const location = response.headers.get("location");
+			const destination = location && URL.parse(location, target?.href)?.origin;
+			throw new ApiError(response.status, "redirected", `${operation} was redirected${destination ? ` to ${destination}` : ""} instead of answered: check --api is the visualtests API, and, behind Cloudflare Access, set VISUALTESTS_ACCESS_CLIENT_ID and VISUALTESTS_ACCESS_CLIENT_SECRET`);
 		}
-	}
-	/** A successful response's JSON, or an error that says what came instead (an HTML page, say). */
-	async json(response, method, path) {
-		const text = await response.text();
-		try {
+		if (response.ok) try {
 			return JSON.parse(text);
 		} catch {
 			const type = response.headers.get("content-type") ?? "no content type";
-			throw new ApiError(response.status, "not_json", `${method} ${path} answered ${response.status} with ${type}, not JSON: is ${this.baseUrl} the visualtests API?`);
+			throw new ApiError(response.status, "not_json", `${operation} answered ${response.status} with ${type}, not JSON: is ${origin} the visualtests API?`);
 		}
+		const requestId = response.headers.get("x-request-id") ?? void 0;
+		const error = await response.json().catch(() => null);
+		throw new ApiError(response.status, error?.error?.code ?? "http_error", error?.error?.message ?? `${operation} failed with ${response.status}`, error?.error?.details, requestId);
 	}
 };
-/** Exponential backoff from 250 ms, capped at 8 s; a Retry-After in seconds wins. */
-function backoff(attempt, retryAfter) {
-	const seconds = Number(retryAfter);
-	if (retryAfter !== null && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1e3, 6e4);
-	return Math.min(250 * 2 ** (attempt - 1), 8e3);
+// ../../packages/client/src/api-url.ts
+const DEFAULT_API = "https://api.visualtests.dev";
+const LOOPBACK = /* @__PURE__ */ new Set([
+	"localhost",
+	"127.0.0.1",
+	"[::1]"
+]);
+/** The upload origin receives credentials. A blank option falls back to the environment. */
+function apiOrigin(option, environment, fallback = DEFAULT_API) {
+	const raw = option?.trim() || environment?.trim() || fallback;
+	const url = URL.parse(raw);
+	if (!/^https?:\/\//i.test(raw) || !url || !(url.protocol === "https:" || url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new Error("the API URL must start with https:// (plain http is allowed only on loopback)");
+	if (url.username || url.password || url.pathname !== "/" || url.href.includes("?") || url.href.includes("#")) throw new Error("give only the API origin, such as https://api.visualtests.dev, without credentials, path, query or fragment");
+	return url.origin;
 }
 // ../../packages/client/src/files.ts
 /**
@@ -7743,12 +7797,12 @@ function backoff(attempt, retryAfter) {
 * is sent as `meta.unstable`. Sidecars are never uploaded, and one without its PNG is ignored.
 * When a name was taken more than once, see `pickScreenshots`.
 *
-* Otherwise (another tool's PNGs): every `.png`, named by its path without the extension, so
+* In Playwright output only captured or legacy-listed images count. Otherwise (another tool's PNGs): every `.png`, named by its path without the extension, so
 * `screens/pages/home/desktop.png` becomes `pages/home/desktop`. A `visualtests.json` there
 * (the shared sidecar earlier versions of the capture SDK wrote) adds ignore rectangles and
 * metadata to the screenshots next to and below it.
 */
-async function readScreenshots(dir) {
+async function readScreenshots(dir, requireSidecars = false) {
 	const all = await readdir(dir, {
 		recursive: true,
 		withFileTypes: true
@@ -7771,7 +7825,13 @@ async function readScreenshots(dir) {
 		found = pickScreenshots(candidates);
 	} else {
 		const legacy = await readLegacySidecars(dir, all.filter((file) => file.isFile() && file.name === "visualtests.json").map((file) => file.parentPath));
-		found = pngs.map((path) => {
+		const playwrightRoots = all.filter((file) => file.isFile() && file.name === ".last-run.json").map((file) => relative(dir, file.parentPath));
+		found = pngs.filter((path) => {
+			if (legacy.has(pathName(dir, path))) return true;
+			const name = relative(dir, path);
+			if (requireSidecars || playwrightRoots.some((root) => !root || name.startsWith(root + sep))) return false;
+			return !(basename(dir) === "test-results" && /[/\\](?:test-(?:failed|finished)-\d+|[^/\\]+-(?:actual|expected|diff))\.png$/.test(name));
+		}).map((path) => {
 			const name = pathName(dir, path);
 			return {
 				path,
@@ -7986,7 +8046,7 @@ const RENEW_BEFORE_MS = 6e4;
 * GitHub's tokens last minutes and an upload that waits for its result can outlast one, so the
 * token is fetched on the first request and again once it's near its expiry, not once up front.
 */
-function githubOidcToken(env, fetch, now = Date.now) {
+function githubOidcToken(env, fetch, now = Date.now, retry = {}) {
 	const url = env.ACTIONS_ID_TOKEN_REQUEST_URL;
 	const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
 	if (!url || !bearer) return void 0;
@@ -7995,9 +8055,25 @@ function githubOidcToken(env, fetch, now = Date.now) {
 		if (cached && now() < cached.expires - RENEW_BEFORE_MS) return cached.token;
 		const request = new URL(url);
 		request.searchParams.set("audience", OIDC_AUDIENCE);
-		const response = await fetch(request, { headers: { authorization: `bearer ${bearer}` } });
-		if (!response.ok) throw new Error(`GitHub refused an OIDC token (${response.status}); the job needs \`permissions: id-token: write\``);
-		const { value } = await response.json();
+		const { response, text, attempt } = await retryFetch(fetch, request, {
+			headers: { authorization: `bearer ${bearer}` },
+			redirect: "error"
+		}, {
+			...retry,
+			now,
+			retryRequestTimeout: false
+		}, (_error, attempts) => /* @__PURE__ */ new Error(`could not reach GitHub for an OIDC token after ${attempts} attempts`));
+		if (!response.ok) {
+			const hint = response.status === 401 || response.status === 403 ? "; the job needs `permissions: id-token: write`" : ` after ${attempt} attempt(s)`;
+			throw new Error(`GitHub refused an OIDC token (${response.status})${hint}`);
+		}
+		let payload;
+		try {
+			payload = JSON.parse(text);
+		} catch {
+			throw new Error("GitHub's OIDC token response was not valid JSON");
+		}
+		const value = payload?.value;
 		if (typeof value !== "string" || !value) throw new Error("GitHub's OIDC token response has no token");
 		cached = {
 			token: value,
@@ -8066,7 +8142,8 @@ async function uploadShard(options) {
 	if (entries.length > LIMITS.screenshotsPerBuild) throw new Error(`${entries.length.toLocaleString("en-US")} screenshots; a build holds at most ${LIMITS.screenshotsPerBuild.toLocaleString("en-US")}: split them into suites`);
 	const created = await client.createBuild({
 		...options.build,
-		screenshots: entries.length
+		nonce: options.build.nonce ?? crypto.randomUUID(),
+		screenshots: entries.length || void 0
 	});
 	options.onBuild?.(created);
 	log(`Build #${created.number} (${created.id}), reference ${created.reference_build_id ?? "none"}`);
@@ -8083,6 +8160,7 @@ async function uploadShard(options) {
 	}
 	const finalized = finalizedResult.build;
 	options.onFinalized?.(finalizedResult);
+	if (!entries.length) log(`shard ${shard} of 0..${finalized.shards - 1} had no screenshots; finalized it empty`);
 	if (options.wait === false) return finalized;
 	const timeout = options.timeoutMs ?? 6e5;
 	let deadline = now() + timeout;
@@ -8127,6 +8205,7 @@ async function imageOf(screenshot) {
 		height
 	};
 }
+// ../../packages/client/src/upload-command.ts
 /** `visualtests upload <dir> --suite <name> …`: upload one shard and report the build. */
 async function uploadCommand(dir, values, deps) {
 	const failed = (error) => {
@@ -8136,8 +8215,13 @@ async function uploadCommand(dir, values, deps) {
 			error
 		};
 	};
-	const api = values.api ?? deps.env.VISUALTESTS_API ?? "https://api.visualtests.dev";
-	const token = values.token || deps.env.VISUALTESTS_TOKEN || githubOidcToken(deps.env, deps.fetch);
+	let api;
+	try {
+		api = apiOrigin(values.api, deps.env.VISUALTESTS_API);
+	} catch (error) {
+		return failed(`error: ${error.message}`);
+	}
+	const token = values.token || deps.env.VISUALTESTS_TOKEN || githubOidcToken(deps.env, deps.fetch, Date.now, { sleep: deps.sleep });
 	if (!token) return failed(await noTokenAdvice(deps));
 	let access;
 	try {
@@ -8164,8 +8248,8 @@ async function uploadCommand(dir, values, deps) {
 		const event = git ?? await pullRequestHead(deps.env, deps.readText);
 		const headSha = values["head-sha"] ?? (event?.pr === pr ? event?.head_sha : void 0);
 		if (values["head-sha"] && pr === void 0) return failed("--head-sha is a pull request's head commit: give --pr too");
-		const screenshots = await (deps.readScreenshots ?? readScreenshots)(dir);
-		if (!screenshots.length) return failed(`no .png files under ${dir}`);
+		const screenshots = await (deps.readScreenshots ?? readScreenshots)(dir, values["require-sidecars"]);
+		if (!screenshots.length && flags.shards === 1) return failed(`no .png files under ${dir}`);
 		const failOnChanges = values["fail-on-changes"] === true;
 		let build;
 		try {
@@ -8197,6 +8281,7 @@ async function uploadCommand(dir, values, deps) {
 					} } : {},
 					ancestors: values.ancestor ?? git?.ancestors ?? [],
 					shards: flags.shards,
+					...values["allow-removals"] && { allow_mass_removal: true },
 					nonce: flags.nonce,
 					...flags.rerunOf === void 0 ? {} : { rerun_of: flags.rerunOf }
 				}
@@ -8333,6 +8418,19 @@ async function report(client, build, reviewUrl, deps) {
 	const inherited = build.rerun?.inherited_shards ?? [];
 	if (inherited.length) deps.out(`Reused ${shardList(inherited)} from build #${build.rerun?.build_number}, the previous attempt`);
 	if (build.status === "pending") deps.err(waitingFor(build, deps.env.GITHUB_RUN_ATTEMPT));
+	if (build.error === "mass_removal") {
+		deps.err(removalWarning(build.counts));
+		try {
+			const page = await client.screenshots(build.id, {
+				status: ["removed"],
+				limit: 10
+			});
+			for (const entry of page.entries) deps.out(`  - ${entry.name}`);
+		} catch (error) {
+			deps.err(`Could not list removed screenshots: ${error.message}`);
+		}
+		return;
+	}
 	if (build.counts.changed === 0) return void 0;
 	const results = await client.results(build.id);
 	for (const line of changeLines(results)) deps.out(line);
@@ -8379,44 +8477,37 @@ const FALSE = [
 function readInputs(env) {
 	const suite = input(env, "suite");
 	if (!suite) return "`suite` is required: the name of this set of screenshots, such as `pages` or `components`";
-	const failOnChanges = input(env, "fail-on-changes");
-	if (!TRUE.includes(failOnChanges) && !FALSE.includes(failOnChanges)) return `\`fail-on-changes\` is true or false, not ${failOnChanges}`;
+	const enabled = /* @__PURE__ */ new Set();
+	for (const name of [
+		"fail-on-changes",
+		"allow-removals",
+		"require-sidecars"
+	]) {
+		const raw = input(env, name);
+		if (TRUE.includes(raw)) enabled.add(name);
+		else if (!FALSE.includes(raw)) return `\`${name}\` must be true or false`;
+	}
 	const shard = parseShard(input(env, "shard"));
 	if (typeof shard === "string") return shard;
-	const apiUrl = input(env, "api-url") || "https://api.visualtests.dev";
-	const refused = checkApiUrl(apiUrl);
-	if (refused) return refused;
+	let apiUrl;
+	try {
+		apiUrl = apiOrigin(input(env, "api-url"), env.VISUALTESTS_API);
+	} catch (error) {
+		return `api-url: ${error.message}`;
+	}
 	const nonce = input(env, "nonce");
 	return {
 		suite,
 		path: input(env, "path") || "test-results",
-		failOnChanges: TRUE.includes(failOnChanges),
+		failOnChanges: enabled.has("fail-on-changes"),
+		allowRemovals: enabled.has("allow-removals"),
+		requireSidecars: enabled.has("require-sidecars"),
 		...shard && { shard },
 		...nonce && { nonce },
 		timeout: input(env, "timeout") || "10",
 		workingDirectory: input(env, "working-directory") || ".",
 		apiUrl
 	};
-}
-const LOOPBACK = /* @__PURE__ */ new Set([
-	"localhost",
-	"127.0.0.1",
-	"[::1]"
-]);
-/**
-* The API gets the job's token, so it's HTTPS, or plain HTTP only to this machine (a service run
-* in the job itself). Anything else could hand the token to whoever watches the network.
-*/
-function checkApiUrl(raw) {
-	let url;
-	try {
-		url = new URL(raw);
-	} catch {
-		return `\`api-url\` is the visualtests API's URL, not ${raw}`;
-	}
-	if (url.protocol === "https:") return null;
-	if (url.protocol === "http:" && LOOPBACK.has(url.hostname)) return null;
-	return `\`api-url\` must be https:// (plain http only to localhost), since the upload sends the job's token to it, not ${raw}`;
 }
 /** Playwright's `--shard=i/n` (1-based) as the CLI's shard index (0-based) and count. */
 function parseShard(raw) {
@@ -8437,6 +8528,8 @@ function uploadValues(inputs) {
 		api: inputs.apiUrl,
 		timeout: inputs.timeout,
 		"fail-on-changes": inputs.failOnChanges,
+		"allow-removals": inputs.allowRemovals,
+		"require-sidecars": inputs.requireSidecars,
 		...inputs.shard && {
 			shard: String(inputs.shard.index),
 			shards: String(inputs.shard.total)
