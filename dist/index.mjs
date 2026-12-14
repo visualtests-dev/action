@@ -7031,7 +7031,7 @@ const DevUsageSchema = object({ days: array(UsageDaySchema.refine((row) => {
 }, {
 	message: "not a calendar day",
 	path: ["day"]
-})).max(60).refine((days) => new Set(days.map((row) => row.day)).size === days.length, "days must be unique") });
+})).max(62).refine((days) => new Set(days.map((row) => row.day)).size === days.length, "days must be unique") });
 const DevResetResultSchema = object({
 	repositories: number$1().int().nonnegative(),
 	objects: number$1().int().nonnegative()
@@ -7315,7 +7315,7 @@ const orgsSummary = {
 	id: "orgs.summary",
 	method: "GET",
 	path: "/v1/orgs/{org}/summary",
-	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, pull requests awaiting review, and 30 days of screenshots and builds.",
+	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, pull requests awaiting review, and the last 31 days of screenshots and builds (the whole month so far, always).",
 	access: "session",
 	params: organizationParams,
 	response: OrgSummarySchema,
