@@ -6004,6 +6004,31 @@ const ExternalMediaSchema = object({
 		"iframe"
 	])
 });
+const environmentValue = string().regex(/^[\w.+-]{1,128}$/);
+const reportedEnvironmentValue = environmentValue.refine((value) => value.toLowerCase() !== "unknown", "Omit unknown environment details");
+const RendererEnvironmentSchema = object({
+	os: reportedEnvironmentValue,
+	os_release: reportedEnvironmentValue.optional(),
+	arch: reportedEnvironmentValue.optional()
+});
+const CaptureEnvironmentSchema = object({
+	browser: object({
+		name: reportedEnvironmentValue,
+		version: reportedEnvironmentValue
+	}).nullable(),
+	viewport: object({
+		width: number$1().int().positive(),
+		height: number$1().int().positive(),
+		device_scale_factor: number$1().positive()
+	}),
+	runner: object({
+		os: environmentValue,
+		os_release: environmentValue.nullable(),
+		arch: environmentValue
+	}),
+	/** Renderer host details supplied by the caller that provisions the browser. */
+	renderer: RendererEnvironmentSchema.nullable()
+});
 const CaptureEvidenceSchema = object({
 	version: literal(1),
 	target: _enum([
@@ -6013,6 +6038,7 @@ const CaptureEvidenceSchema = object({
 	]),
 	width: number$1().int().positive(),
 	height: number$1().int().positive(),
+	environment: CaptureEnvironmentSchema.optional(),
 	geometry: object({
 		document_origin_css: tuple([number$1(), number$1()]).nullable(),
 		device_scale_factor: number$1().positive()
@@ -9346,7 +9372,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.6d8d2dda4508c331d122ac1c1b095a30e501305b", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.c5a1c52a9053f65556dfeb1a3726d6d0c7044325", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
