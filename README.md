@@ -97,6 +97,9 @@ jobs:
 ```
 
 A shard that captured no visual screenshots still finalizes and costs zero screenshots.
+An empty first build always fails. If an all-empty matrix would remove any screenshots,
+the build fails pending review unless you set `allow-removals: true` on every shard.
+An already empty baseline has no removals to review.
 Every shard must upload, or the build waits for the missing one: keep `if: ${{ !cancelled() }}` so a
 shard with a failing test still uploads its screenshots, and `fail-fast: false` so one failing shard
 doesn't cancel the others.
@@ -131,7 +134,7 @@ steps:
 
 Re-running a workflow needs nothing extra. A re-run uploads to a new build. When you use "Re-run
 failed jobs" on a sharded matrix job, the shards whose jobs didn't run again are taken from the
-previous attempt, so the new build still completes. (Shards in separate jobs with your own `nonce`
+previous attempt. If you change `allow-removals`, re-run all jobs. (Shards in separate jobs with your own `nonce`
 need every job re-run: see [Sharded tests](#sharded-tests).)
 
 ## Failing the check on changes
