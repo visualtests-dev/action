@@ -5897,24 +5897,6 @@ const BillingSummarySchema = object({
 const CheckoutRequestSchema = object({ pack: string().min(1).max(100) });
 /** A Stripe-hosted page to send the browser to: Checkout, or the customer portal. */
 const RedirectSchema = object({ url: url() });
-const GrantCreditsSchema = object({
-	credits: number$1().int().positive().max(1e8),
-	/** Why, for the ledger: a partner, a pilot, a goodwill credit. */
-	reason: string().trim().min(3).max(500),
-	/**
-	* When the grant's credits expire: this many months from now (12 unless said, as a purchase's
-	* do), or `"never"`, which has to be asked for.
-	*/
-	expires_after_months: union([number$1().int().min(1).max(120), literal("never")]).default(12)
-});
-const GrantResultSchema = object({
-	org: object({
-		id: string(),
-		slug: string()
-	}),
-	entry: CreditEntrySchema,
-	balance: number$1().int()
-});
 const StripeEventSchema = object({
 	id: string().min(1),
 	type: string().min(1),
@@ -6082,7 +6064,15 @@ const ScreenshotEntrySchema = object({
 */
 const GitHubContextSchema = object({
 	head_sha: CommitShaSchema,
-	pr: number$1().int().positive()
+	pr: number$1().int().positive(),
+	/** The pull request's title (`pull_request.title` in the event), shown in the review UI's lists. */
+	title: string().trim().min(1).max(256).optional(),
+	/**
+	* When GitHub last updated the pull request as the event saw it (`pull_request.updated_at`, ms):
+	* the newest title wins, whether it came with an upload or the `pull_request` webhook. Without it,
+	* the title is kept only while none is recorded.
+	*/
+	title_at: number$1().int().nonnegative().optional()
 });
 const CreateBuildSchema = object({
 	suite: SuiteSchema,
@@ -6429,6 +6419,25 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	size_changed: boolean().optional(),
 	error: string().optional()
 });
+const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
+const BuildSummarySchema = object({
+	build: BuildSchema,
+	entries: array(ScreenshotViewSchema.pick({
+		name: true,
+		status: true,
+		decision: true,
+		fingerprint: true,
+		error: true,
+		changed_pixels: true,
+		changed_ratio: true,
+		size_changed: true
+	}).extend({
+		head: summaryImage,
+		base: summaryImage,
+		regions: array(RegionSchema).max(5).optional(),
+		region_count: number$1().int().nonnegative().optional()
+	})).max(2 * LIMITS.screenshotsPerBuild)
+});
 const ScreenshotPageSchema = object({
 	build: BuildSchema,
 	/** False until the build has results; poll the build and ask again. */
@@ -6505,6 +6514,22 @@ const UsageTotalsSchema = object({
 /** A UTC calendar day, `YYYY-MM-DD`. */
 const DaySchema = string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const UsageDaySchema = UsageTotalsSchema.extend({ day: DaySchema });
+/** A repository of the organization, as organization-wide reads name it. */
+const OrgRepoRefSchema = object({
+	id: string(),
+	slug: string(),
+	full_name: string()
+});
+/** A build, as the overview names it: where it ran and when. */
+const OrgBuildRefSchema = object({
+	repo: OrgRepoRefSchema,
+	id: string(),
+	suite: string(),
+	/** Its pull request; null for a branch build. */
+	pr: number$1().int().positive().nullable(),
+	branch: string(),
+	created_at: number$1().int()
+});
 const OrgSummarySchema = object({
 	org: object({
 		id: string(),
@@ -6512,8 +6537,14 @@ const OrgSummarySchema = object({
 		name: string()
 	}),
 	repositories: number$1().int().nonnegative(),
-	/** This UTC calendar month so far; `start` is its first day. */
-	month: UsageTotalsSchema.extend({ start: DaySchema }),
+	/**
+	* This UTC calendar month so far; `start` is its first day. `repositories`: how many of the
+	* organization's repositories built this month.
+	*/
+	month: UsageTotalsSchema.extend({
+		start: DaySchema,
+		repositories: number$1().int().nonnegative()
+	}),
 	all_time: UsageTotalsSchema,
 	/** This month's screenshots against the free monthly allowance. */
 	free: object({
@@ -6527,16 +6558,19 @@ const OrgSummarySchema = object({
 	/** Slugs of repositories whose pull requests couldn't be read just now: not in `pulls_awaiting_review`. */
 	unavailable_repositories: array(string()),
 	/** The last `USAGE_SERIES_DAYS` UTC days, oldest first, today last; days without builds are zeros. */
-	daily: array(UsageDaySchema)
+	daily: array(UsageDaySchema),
+	/**
+	* The organization's newest build among the repositories that answered, of any branch or pull
+	* request; null before the first.
+	*/
+	last_build: OrgBuildRefSchema.nullable()
 });
 const OrgPullPageSchema = object({
 	pulls: array(object({
-		repo: object({
-			id: string(),
-			slug: string(),
-			full_name: string()
-		}),
+		repo: OrgRepoRefSchema,
 		pr: number$1().int().positive(),
+		/** Its title on GitHub, when an upload or a webhook has said it; null until then. */
+		title: string().nullable(),
 		branch: string(),
 		commit: string(),
 		/** When its latest build was created. */
@@ -6549,7 +6583,14 @@ const OrgPullPageSchema = object({
 			number: number$1().int().positive(),
 			status: _enum(BUILD_STATUSES)
 		})),
-		progress: ReviewProgressSchema
+		progress: ReviewProgressSchema,
+		/** Screenshots in its suites' latest builds, unchanged ones included. */
+		screenshots: number$1().int().nonnegative(),
+		/**
+		* When it was accepted: its latest builds are all accepted or passed, with at least one accepted,
+		* and this is when the last of them got there. Null otherwise.
+		*/
+		accepted_at: number$1().int().nullable()
 	})),
 	/** Pass as `cursor` for the next page; null on the last. */
 	next_cursor: string().nullable(),
@@ -6914,27 +6955,6 @@ const RepositorySetupSchema = object({
 		last_build_day: string().nullable()
 	}))
 });
-const SetBillingSchema = object({
-	billing: BillingKindSchema,
-	/** The WorkOS organization holding this organization's SSO connections; null unlinks it. */
-	workos_org_id: string().regex(/^org_[0-9A-Za-z]{1,64}$/).nullable().optional()
-});
-const BillingResultSchema = object({
-	id: string(),
-	slug: string(),
-	billing: BillingKindSchema,
-	workos_org_id: string().nullable()
-});
-const SetEarlyAccessSchema = object({ 
-/** True approves the organization for early access; false withdraws it. */
-approved: boolean() });
-const EarlyAccessSchema = object({
-	id: string(),
-	slug: string(),
-	approved: boolean(),
-	/** When it was first approved (ISO 8601); null when it isn't. */
-	approved_at: string().nullable()
-});
 /** `/v1/repos/{org}/{repo}`: a repository a credential can't use is answered as if it didn't exist. */
 const SlugSchema = string().regex(/^[\w.-]{1,100}$/);
 const repositoryParams = {
@@ -7004,6 +7024,14 @@ const installation = {
 		message: (raw) => `no installation ${raw}`
 	}
 };
+/** Days of usage a dev organization is given, as if its repository had built on them (`just seed`). */
+const DevUsageSchema = object({ days: array(UsageDaySchema.refine((row) => {
+	const at = Date.parse(`${row.day}T00:00:00Z`);
+	return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === row.day;
+}, {
+	message: "not a calendar day",
+	path: ["day"]
+})).max(60).refine((days) => new Set(days.map((row) => row.day)).size === days.length, "days must be unique") });
 const DevResetResultSchema = object({
 	repositories: number$1().int().nonnegative(),
 	objects: number$1().int().nonnegative()
@@ -7281,15 +7309,6 @@ const orgsBillingPortal = {
 		"billing_unavailable"
 	]
 };
-/** `/v1/admin/organizations/{org}`: staff name any organization, by its slug. */
-const adminOrganizationParams = { org: {
-	schema: SlugSchema,
-	description: "The organization's slug.",
-	invalid: {
-		code: "organization_not_found",
-		message: (raw) => `no organization ${raw}`
-	}
-} };
 /** The inbox's position: the last pull request of the previous page. */
 const INBOX_CURSOR_PATTERN = /^(\d{1,15}):([\w-]{1,64}):([1-9]\d{0,9})$/;
 const orgsSummary = {
@@ -7317,6 +7336,14 @@ const orgsPulls = {
 			invalid: {
 				code: "bad_request",
 				message: () => "awaiting is true or false"
+			}
+		},
+		accepted: {
+			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
+			description: "`true`: only accepted pull requests, whose latest builds are all accepted or passed, at least one accepted.",
+			invalid: {
+				code: "bad_request",
+				message: () => "accepted is true or false"
 			}
 		},
 		cursor: {
@@ -7369,6 +7396,28 @@ const annotations = {
 	]
 };
 const endpoints = {
+	"repos.builds.summary": {
+		id: "repos.builds.summary",
+		method: "GET",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/summary",
+		access: "credential",
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		summary: "Unsigned screenshot summaries in name order. Review includes changes, their decisions and largest regions. Comparison includes unchanged rows and omits review details.",
+		query: { view: {
+			schema: _enum(["review", "comparison"]).default("review"),
+			description: "review (default) or comparison. Decision is always null for comparison.",
+			invalid: {
+				code: "bad_request",
+				message: () => "view must be review or comparison"
+			}
+		} },
+		response: BuildSummarySchema,
+		status: [200],
+		errors: ["results_not_ready", "build_not_found"]
+	},
 	"repos.annotations.list": {
 		...annotations,
 		id: "repos.annotations.list",
@@ -7411,7 +7460,8 @@ const endpoints = {
 			"nonce_conflict",
 			"pr_mismatch",
 			"ref_mismatch",
-			"credits_exhausted"
+			"credits_exhausted",
+			"organization_suspended"
 		]
 	},
 	"builds.list": buildsList,
@@ -7525,46 +7575,6 @@ const endpoints = {
 		response: MeSchema,
 		status: [200],
 		errors: []
-	},
-	"admin.organizations.billing": {
-		id: "admin.organizations.billing",
-		method: "PUT",
-		path: "/v1/admin/organizations/{org}/billing",
-		summary: "Staff only: set an organization's billing kind and its linked WorkOS organization.",
-		access: "session",
-		params: adminOrganizationParams,
-		body: SetBillingSchema,
-		response: BillingResultSchema,
-		status: [200],
-		errors: [
-			"forbidden",
-			"organization_not_found",
-			"workos_org_taken"
-		]
-	},
-	"admin.organizations.credits": {
-		id: "admin.organizations.credits",
-		method: "POST",
-		path: "/v1/admin/organizations/{org}/credits",
-		summary: "Staff only: grant an organization credits, with the reason, recorded in its ledger.",
-		access: "session",
-		params: adminOrganizationParams,
-		body: GrantCreditsSchema,
-		response: GrantResultSchema,
-		status: [201],
-		errors: ["forbidden", "organization_not_found"]
-	},
-	"admin.organizations.early_access": {
-		id: "admin.organizations.early_access",
-		method: "PUT",
-		path: "/v1/admin/organizations/{org}/early-access",
-		summary: "Staff only: approve an organization for early access, or withdraw it. Its members (as GitHub says at sign-in) may sign in.",
-		access: "session",
-		params: adminOrganizationParams,
-		body: SetEarlyAccessSchema,
-		response: EarlyAccessSchema,
-		status: [200],
-		errors: ["forbidden", "organization_not_found"]
 	},
 	"stripe.webhook": {
 		id: "stripe.webhook",
@@ -7688,6 +7698,18 @@ const endpoints = {
 		response: BuildSchema,
 		status: [200],
 		errors: ["build_closed"],
+		dev: true
+	},
+	"dev.usage.put": {
+		id: "dev.usage.put",
+		method: "PUT",
+		path: "/v1/dev/usage",
+		summary: "Record days of usage for the token's repository before today, as if it had built on them, so the overview has a history.",
+		access: "upload",
+		body: DevUsageSchema,
+		response: object({ days: number$1().int().nonnegative() }),
+		status: [200],
+		errors: [],
 		dev: true
 	},
 	"dev.github.log": {
@@ -8340,7 +8362,10 @@ async function gitContext(run, env, readText) {
 		branch: env.GITHUB_HEAD_REF,
 		base_branch: env.GITHUB_BASE_REF || void 0,
 		pr: Number(prMatch[1]),
-		head_sha: (await pullRequestHead(env, readText))?.head_sha,
+		...await pullRequestHead(env, readText).then((head) => ({
+			head_sha: head?.head_sha,
+			...pullTitle(head)
+		})),
 		ancestors,
 		...extra
 	};
@@ -8381,14 +8406,27 @@ async function pullRequestHead(env, readText) {
 	} catch {
 		return;
 	}
+	const pull = event?.pull_request;
+	const title = typeof pull?.title === "string" ? pull.title.trim().slice(0, 256) : "";
+	const at = typeof pull?.updated_at === "string" ? Date.parse(pull.updated_at) : NaN;
 	const parsed = GitHubContextSchema.safeParse({
-		head_sha: event?.pull_request?.head?.sha,
-		pr: event?.pull_request?.number
+		head_sha: pull?.head?.sha,
+		pr: pull?.number,
+		...title ? { title } : {},
+		...title && at >= 0 ? { title_at: at } : {}
 	});
 	if (!parsed.success) return void 0;
 	const refPr = env.GITHUB_REF?.match(PR_REF)?.[1];
 	if (refPr !== void 0 && Number(refPr) !== parsed.data.pr) return void 0;
 	return parsed.data;
+}
+/** The title an event gave, and when, if it gave one: for `GitContext` and the build's `github`. */
+function pullTitle(event) {
+	const { title, title_at } = event ?? {};
+	return {
+		...title === void 0 ? {} : { title },
+		...title_at === void 0 ? {} : { title_at }
+	};
 }
 /**
 * Whether this run is for a pull request from a fork, from the event payload: GitHub gives such a
@@ -8669,7 +8707,8 @@ async function uploadCommand(dir, values, deps) {
 			pr,
 			...pr !== void 0 && headSha ? { github: {
 				head_sha: headSha,
-				pr
+				pr,
+				...event?.pr === pr ? pullTitle(event) : {}
 			} } : {},
 			ancestors: values.ancestor ?? git?.ancestors ?? [],
 			shards: flags.shards,
