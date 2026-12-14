@@ -6907,6 +6907,19 @@ const RenderSchema = object({
 		height: number$1().int().positive()
 	})
 });
+const RenderComparisonSchema = object({
+	images: array(RenderSchema).min(1).max(RENDER_LIMITS.imagesPerCall),
+	unavailable: array(object({
+		view: _enum([
+			"base",
+			"head",
+			"mask"
+		]),
+		status: union([literal(404), literal(422)]),
+		code: _enum(["image_not_found", "render_failed"]),
+		message: string()
+	})).max(RENDER_LIMITS.imagesPerCall)
+});
 /** `"x,y,w,h"`, four non-negative integers with a positive width and height. */
 function parseRect(raw) {
 	const parts = raw.split(",");
@@ -7593,6 +7606,26 @@ const endpoints = {
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
 	"builds.render": buildsRender,
 	"repos.builds.render": inRepository(buildsRender, "repos.builds.render"),
+	"repos.builds.render-comparison": {
+		id: "repos.builds.render-comparison",
+		method: "GET",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/render-comparison",
+		summary: "Render the available before, after and mask images of one screenshot. Missing layers are reported separately.",
+		access: "credential",
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		query: { name: buildsRender.query.name },
+		response: RenderComparisonSchema,
+		status: [200],
+		errors: [
+			"results_not_ready",
+			"screenshot_not_found",
+			"image_not_found",
+			"render_failed"
+		]
+	},
 	"repos.session.get": inRepository(sessionGet, "repos.session.get"),
 	"repos.pulls.list": inRepository(pullsList, "repos.pulls.list"),
 	"repos.pulls.get": inRepository(pullsGet, "repos.pulls.get"),
@@ -9313,7 +9346,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.38907d94364db1398fdfdc5007d000d35ac373c3", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.6d8d2dda4508c331d122ac1c1b095a30e501305b", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
