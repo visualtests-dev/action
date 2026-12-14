@@ -5796,14 +5796,24 @@ const AutoTopUpSetupSchema = object({
 	threshold: number$1().int().positive().max(1e7),
 	monthly_limit: AutoTopUpAmount
 });
-const AutoTopUpRequestSchema = discriminatedUnion("action", [AutoTopUpSetupSchema.extend({ action: literal("enable") }), object({ action: literal("disable") })]);
+const AutoTopUpRequestSchema = discriminatedUnion("action", [
+	AutoTopUpSetupSchema.extend({ action: literal("enable") }),
+	object({ action: literal("disable") }),
+	object({
+		action: literal("activate"),
+		consent_id: uuid()
+	})
+]);
 const AutoTopUpResponseSchema = object({ url: url().nullable() });
-const AutoTopUpStatusSchema = AutoTopUpSetupSchema.extend({ status: _enum([
+const AutoTopUpStatusSchema = discriminatedUnion("status", [AutoTopUpSetupSchema.extend({ status: _enum([
 	"setup",
 	"enabled",
 	"paused",
 	"off"
-]) });
+]) }), AutoTopUpSetupSchema.extend({
+	status: literal("ready"),
+	consent_id: uuid()
+})]);
 /**
 * Billing's API shapes (docs/billing.md): an organization's month against its free allowance, its
 * paid credits, the packs for sale, and the staff grant. Credits are screenshots: one pays for one
@@ -7432,7 +7442,7 @@ const orgsBillingAutoTopUp = {
 	id: "orgs.billing.auto-top-up",
 	method: "POST",
 	path: "/v1/orgs/{org}/billing/auto-top-up",
-	summary: "Enable automatic top-ups through Stripe card setup, or turn them off. Owners and admins only.",
+	summary: "Set up a Stripe card, activate automatic top-up, or turn it off. Owners and admins only.",
 	access: "session",
 	params: organizationParams,
 	body: AutoTopUpRequestSchema,
@@ -7444,7 +7454,8 @@ const orgsBillingAutoTopUp = {
 		"no_billing_customer",
 		"billing_unavailable",
 		"bad_request",
-		"top_up_enabled"
+		"top_up_enabled",
+		"top_up_setup_changed"
 	]
 };
 /** The inbox's position: the last pull request of the previous page. */
@@ -7611,6 +7622,7 @@ const endpoints = {
 			"ref_mismatch",
 			"credits_exhausted",
 			"organization_suspended",
+			"intake_paused",
 			"too_many_pending_builds",
 			"registration_unavailable"
 		]
@@ -7814,6 +7826,7 @@ const endpoints = {
 			"installation_not_yours",
 			"installation_inactive",
 			"installation_linked",
+			"intake_paused",
 			"forbidden",
 			"organization_not_found",
 			"org_slug_taken"
@@ -9372,7 +9385,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.c5a1c52a9053f65556dfeb1a3726d6d0c7044325", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.ad48b4f38f801f2e0abbe4439ed1815cd96a043d", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
