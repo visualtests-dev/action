@@ -990,7 +990,7 @@ const guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 /** Returns a regex for validating an RFC 9562/4122 UUID.
 *
 * @param version Optionally specify a version 1-8. If no version is specified, all versions are supported. */
-const uuid = (version) => {
+const uuid$1 = (version) => {
 	if (!version) return /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
 	return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
 };
@@ -1525,8 +1525,8 @@ const $ZodUUID = /*@__PURE__*/ $constructor("$ZodUUID", (inst, def) => {
 			v8: 8
 		}[def.version];
 		if (v === void 0) throw new Error(`Invalid UUID version: "${def.version}"`);
-		def.pattern ?? (def.pattern = uuid(v));
-	} else def.pattern ?? (def.pattern = uuid());
+		def.pattern ?? (def.pattern = uuid$1(v));
+	} else def.pattern ?? (def.pattern = uuid$1());
 	$ZodStringFormat.init(inst, def);
 });
 const $ZodEmail = /*@__PURE__*/ $constructor("$ZodEmail", (inst, def) => {
@@ -5208,6 +5208,9 @@ const ZodUUID = /*@__PURE__*/ $constructor("ZodUUID", (inst, def) => {
 	$ZodUUID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
+function uuid(params) {
+	return /* @__PURE__ */ _uuid(ZodUUID, params);
+}
 const ZodURL = /*@__PURE__*/ $constructor("ZodURL", (inst, def) => {
 	$ZodURL.init(inst, def);
 	ZodStringFormat.init(inst, def);
@@ -5463,6 +5466,14 @@ function object(shape, params) {
 		...normalizeParams(params)
 	};
 	return new ZodObject(def);
+}
+function strictObject(shape, params) {
+	return new ZodObject({
+		type: "object",
+		shape,
+		catchall: never(),
+		...normalizeParams(params)
+	});
 }
 const ZodUnion = /*@__PURE__*/ $constructor("ZodUnion", (inst, def) => {
 	$ZodUnion.init(inst, def);
@@ -6111,6 +6122,38 @@ const CountsSchema = object({
 	removed: number$1().int().nonnegative()
 });
 const DECISIONS = ["approved", "rejected"];
+const CommentInput = {
+	id: uuid(),
+	text: string().trim().min(1).max(2e3)
+};
+const AnnotationActionSchema = discriminatedUnion("kind", [
+	strictObject({
+		kind: literal("start"),
+		rect: RectSchema,
+		...CommentInput
+	}),
+	strictObject({
+		kind: literal("reply"),
+		thread: uuid(),
+		...CommentInput
+	}),
+	strictObject({
+		kind: literal("resolve"),
+		thread: uuid(),
+		resolved: boolean()
+	})
+]);
+const AnnotationsSchema = array(object({
+	id: uuid(),
+	rect: RectSchema,
+	resolved: boolean(),
+	comments: array(object({
+		...CommentInput,
+		author: string(),
+		author_id: string(),
+		created_at: number$1().int()
+	})).min(1)
+}));
 const MAX_DECISIONS_PER_REVIEW = 1e3;
 const ReviewDecisionSchema = object({
 	name: ScreenshotNameSchema,
@@ -6606,7 +6649,7 @@ const RENDER_LIMITS = {
 	/** Images in one MCP tool result. */
 	imagesPerCall: 3
 };
-/** One rendered PNG, base64 in JSON so the same contract serves MCP over HTTP and stdio. */
+/** One rendered PNG, encoded as base64 for the MCP tool result. */
 const RenderSchema = object({
 	name: string(),
 	view: _enum(RENDER_VIEWS),
@@ -6718,6 +6761,8 @@ const RoleSchema = _enum([
 const BillingKindSchema = _enum(["self_serve", "enterprise"]);
 /** The signed-in person: who they are, their organizations and roles, and each one's repositories. */
 const MeSchema = object({
+	/** The GitHub App for this environment, when configured. */
+	github_app_slug: string().optional(),
 	user: object({
 		id: string(),
 		login: string(),
@@ -6740,6 +6785,18 @@ const MeSchema = object({
 			full_name: string(),
 			enabled: boolean()
 		}))
+	}))
+});
+const RepositorySetupSchema = object({
+	access_url: string().nullable(),
+	repositories: array(object({
+		slug: string(),
+		full_name: string(),
+		connected_at: number$1().int(),
+		/** GitHub's latest repository update, when available from the installation listing. */
+		updated_at: number$1().int().nullable(),
+		/** Last UTC day with a finalized upload containing screenshots. */
+		last_build_day: string().nullable()
 	}))
 });
 const SetBillingSchema = object({
@@ -7166,7 +7223,49 @@ function inRepository(endpoint, id) {
 		}
 	};
 }
+const annotations = {
+	path: "/v1/repos/{org}/{repo}/builds/{id}/annotations",
+	access: "session",
+	params: {
+		...repositoryParams,
+		id: buildId
+	},
+	query: { name: {
+		schema: ScreenshotNameSchema,
+		description: "The screenshot in this build.",
+		invalid: {
+			code: "bad_request",
+			message: () => "A valid screenshot name is required."
+		}
+	} },
+	response: AnnotationsSchema,
+	status: [200],
+	errors: [
+		"repository_disabled",
+		"wrong_object",
+		"forbidden"
+	]
+};
 const endpoints = {
+	"repos.annotations.list": {
+		...annotations,
+		id: "repos.annotations.list",
+		method: "GET",
+		summary: "Discussion threads pinned to one screenshot. Signed-in repository members only."
+	},
+	"repos.annotations.update": {
+		...annotations,
+		id: "repos.annotations.update",
+		method: "POST",
+		summary: "Pin a comment, reply, resolve or reopen a thread. Reuse the comment id when retrying.",
+		body: AnnotationActionSchema,
+		errors: [
+			...annotations.errors,
+			"screenshot_not_found",
+			"not_found",
+			"annotation_conflict"
+		]
+	},
 	"health.get": {
 		id: "health.get",
 		method: "GET",
@@ -7411,6 +7510,17 @@ const endpoints = {
 		]
 	},
 	"orgs.summary": orgsSummary,
+	"orgs.setup": {
+		id: "orgs.setup",
+		method: "GET",
+		path: "/v1/orgs/{org}/setup",
+		summary: "Enabled repositories visible to this person and when they last sent a build.",
+		access: "session",
+		params: organizationParams,
+		response: RepositorySetupSchema,
+		status: [200],
+		errors: ["organization_not_found"]
+	},
 	"orgs.pulls": orgsPulls,
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkout": orgsBillingCheckout,
