@@ -5146,6 +5146,9 @@ const ZodURL = /*@__PURE__*/ $constructor("ZodURL", (inst, def) => {
 	$ZodURL.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
+function url(params) {
+	return /* @__PURE__ */ _url(ZodURL, params);
+}
 const ZodEmoji = /*@__PURE__*/ $constructor("ZodEmoji", (inst, def) => {
 	$ZodEmoji.init(inst, def);
 	ZodStringFormat.init(inst, def);
@@ -5804,7 +5807,7 @@ const BillingSummarySchema = object({
 });
 const CheckoutRequestSchema = object({ pack: string().min(1).max(100) });
 /** A Stripe-hosted page to send the browser to: Checkout, or the customer portal. */
-const RedirectSchema = object({ url: string().url() });
+const RedirectSchema = object({ url: url() });
 const GrantCreditsSchema = object({
 	credits: number$1().int().positive().max(1e8),
 	/** Why, for the ledger: a partner, a pilot, a goodwill credit. */
@@ -6588,7 +6591,7 @@ const FinalizeResultSchema = object({
 	* The page the build is reviewed on: its pull request's, or the build's own. Optional because
 	* services from before it was added don't send it.
 	*/
-	review_url: string().url().optional()
+	review_url: url().optional()
 });
 const LogoutResultSchema = object({ signed_out: literal(true) });
 const RoleSchema = _enum([
