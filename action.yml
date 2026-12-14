@@ -15,6 +15,9 @@ inputs:
     description: The folder of screenshots to upload, relative to `working-directory`.
     required: false
     default: test-results
+  share-rerun:
+    description: Include the Playwright file, line, config, project and test title in review diagnostics.
+    default: "false"
   require-sidecars:
     description: Only upload images identified by visualtests metadata. Use for archived Playwright output.
     default: "false"

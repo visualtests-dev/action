@@ -5961,6 +5961,80 @@ const LIMITS = {
 	rerunSettleMinMs: 3e5,
 	rerunSettleMaxMs: 18e5
 };
+// ../../packages/shared/src/diagnostics.ts
+/** Bounded observations made by the capture SDK. Application-specific readiness is known by the test. */
+const CAPTURE_WAITS = [
+	"networkIdle",
+	"assets",
+	"media",
+	"layout",
+	"domSettle"
+];
+const waits = array(_enum(CAPTURE_WAITS)).max(CAPTURE_WAITS.length).refine((stages) => new Set(stages).size === stages.length);
+/** Null represents a non-finite caller setting (for example, unlimited layout checks). */
+const CaptureWaitSettingsSchema = object({
+	networkIdleTimeout: number$1().nullable(),
+	assetTimeout: number$1().nullable(),
+	layoutChecks: number$1().nullable(),
+	layoutInterval: number$1().nullable(),
+	settleMs: number$1().nullable(),
+	settleTimeout: number$1().nullable()
+});
+const motion = _enum([
+	"unchecked",
+	"none",
+	"ignored_only",
+	"outside_ignore",
+	"geometry_changed",
+	"unavailable"
+]);
+const CaptureEvidenceSchema = object({
+	version: literal(1),
+	target: _enum([
+		"viewport",
+		"full_page",
+		"locator"
+	]),
+	width: number$1().int().positive(),
+	height: number$1().int().positive(),
+	geometry: object({
+		document_origin_css: tuple([number$1(), number$1()]).nullable(),
+		device_scale_factor: number$1().positive()
+	}).optional(),
+	frames_sampled: union([literal(1), literal(2)]),
+	readiness: object({
+		checked: waits,
+		settings: CaptureWaitSettingsSchema.optional(),
+		timed_out: waits,
+		/** Checks that returned without reaching their readiness condition or deadline. */
+		unmet: waits.optional(),
+		application: literal("unknown"),
+		unstabilized_frames: number$1().int().positive().optional(),
+		unfrozen_images: number$1().int().positive().optional()
+	}).refine((record) => [...record.timed_out, ...record.unmet ?? []].every((stage) => record.checked.includes(stage))),
+	motion
+}).refine((record) => record.frames_sampled === 1 ? record.motion === "unchecked" || record.motion === "geometry_changed" : record.motion !== "unchecked");
+/** Rerun from the original working directory. Paths and titles stay local by default. */
+const text = string().min(1).max(1024).regex(/^[^\p{Cc}]+$/u);
+const relativeFile = text.refine((value) => !/^(?:\/|[a-z]:)|\\|(?:^|\/)\.\.(?:\/|$)/i.test(value));
+const CaptureRerunSchema = object({
+	config: relativeFile.nullable(),
+	file: relativeFile,
+	line: number$1().int().positive(),
+	project: string().max(256).regex(/^[^\p{Cc}]*$/u),
+	title_path: array(text).min(1).max(40),
+	/** Known empty tag set, so an exact grep cannot also match title or tag text from another test. */
+	untagged: literal(true).optional()
+});
+/** Suppress all replay fields together when a private URL could be disclosed by the selector. */
+const ReportableCaptureRerunSchema = CaptureRerunSchema.refine((rerun) => {
+	const paths = [rerun.file, rerun.config ?? rerun.file];
+	return paths.every((path) => !/[:?#]/.test(path)) && [
+		...paths,
+		rerun.project,
+		...rerun.title_path
+	].every((value) => !/(?:\/\/\S|(?:data|blob):|[a-z][a-z\d+.-]*:\S|[?&][^\s=]+=)/i.test(value));
+}, "a replay selector must not contain URLs or signed resource parameters");
 // ../../packages/shared/src/schemas.ts
 const Sha256Schema = string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
 const CommitShaSchema = string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "must be a full git commit SHA");
@@ -5976,7 +6050,20 @@ const RectSchema = tuple([
 	number$1().int().positive(),
 	number$1().int().positive()
 ]);
+/** Selectors containing URLs, non-portable paths or oversized titles are useful only in the local report. */
+const SharedCaptureRerunSchema = ReportableCaptureRerunSchema.refine((rerun) => JSON.stringify(rerun).length <= 2048, "selectors shared with reviewers must fit in 2048 characters");
+/** The public subset of a capture sidecar. Frame files stay local. The test selector is optional. */
+const captureFields = {
+	capture_evidence: CaptureEvidenceSchema.optional(),
+	rerun_selector: SharedCaptureRerunSchema.optional()
+};
+/** A diagnostic record describes the stored PNG, in the crop and device scale of that capture. */
+function captureSizeMatches(shot) {
+	const evidence = shot.capture_evidence;
+	return evidence === void 0 || evidence.width === shot.width && evidence.height === shot.height;
+}
 const ScreenshotEntrySchema = object({
+	...captureFields,
 	name: ScreenshotNameSchema,
 	sha256: Sha256Schema,
 	width: number$1().int().min(1).max(LIMITS.maxWidth),
@@ -5987,7 +6074,7 @@ const ScreenshotEntrySchema = object({
 		number$1(),
 		boolean()
 	])).optional()
-});
+}).refine(captureSizeMatches, "capture evidence dimensions must match the PNG");
 /**
 * Where a pull request build's result goes on GitHub. `head_sha` is the pull request's head commit
 * (`pull_request.head.sha` in the event), which the check run is posted on: on a `pull_request` run
@@ -6031,7 +6118,12 @@ const CreateBuildSchema = object({
 	message: "rerun_of needs a nonce of this build's own, other than the one it names",
 	path: ["rerun_of"]
 });
-const RegisterShardSchema = object({ screenshots: array(ScreenshotEntrySchema).max(LIMITS.screenshotsPerBuild).refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length, "names must be unique") });
+const RegisterShardSchema = object({ screenshots: array(ScreenshotEntrySchema.superRefine(({ width, height }, ctx) => {
+	if (width * height > LIMITS.maxPixels) ctx.addIssue({
+		code: "custom",
+		message: `${width}x${height} is over the ${LIMITS.maxPixels} pixel limit`
+	});
+})).max(LIMITS.screenshotsPerBuild).refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length, "names must be unique") });
 object({
 	version: literal(1),
 	images: array(object({
@@ -6084,7 +6176,28 @@ const ENTRY_STATUSES = [
 	"added",
 	"removed"
 ];
+const comparisonAge = number$1().int().min(1).max(20);
+const historyCount = number$1().int().min(0).max(20);
+const RecentComparisonsSchema = object({
+	compared: historyCount,
+	changes: array(object({
+		age: comparisonAge,
+		fingerprint: string().optional()
+	})).max(20),
+	unstable: array(comparisonAge).max(20)
+});
+const TestListSchema = array(object({
+	name: string(),
+	compared: historyCount,
+	/** Ages of changes, newest first. Age 1 is the latest successful comparison. */
+	changes: array(comparisonAge).max(20),
+	/** Largest number of matching diffs, or zero if none repeated. */
+	repeated: historyCount,
+	unstable: historyCount
+}));
 const ResultEntrySchema = object({
+	...captureFields,
+	recent_comparisons: RecentComparisonsSchema.optional(),
 	name: string(),
 	status: _enum(ENTRY_STATUSES),
 	head: LocationSchema.nullable(),
@@ -6252,6 +6365,8 @@ const BuildSchema = object({
 	/** A CI re-run's link to the previous attempt's build; null (or absent) for any other build. */
 	rerun: RerunSchema.nullable().optional(),
 	counts: CountsSchema,
+	/** Changes when any screenshot decision changes, including swaps with equal totals. Absent before the first edit or on older builds. */
+	review_revision: number$1().int().nonnegative().optional(),
 	/** Decisions on this build's changes, approved automatically or by a reviewer. */
 	review: object({
 		approved: number$1().int().nonnegative(),
@@ -6293,6 +6408,7 @@ const ImageViewSchema = object({
 });
 /** One results entry as the review UI sees it. */
 const ScreenshotViewSchema = DecisionViewSchema.extend({
+	...captureFields,
 	status: _enum(ENTRY_STATUSES),
 	head: ImageViewSchema.nullable(),
 	base: ImageViewSchema.nullable(),
@@ -6366,8 +6482,7 @@ const BaselineViewSchema = object({
 	branch: string(),
 	/**
 	* The newest base-branch build a pull request can compare with (passed, accepted or with changes
-	* requested); null before the base branch has one. It may be older than `REFERENCE_MAX_AGE_WEEKS`,
-	* when new builds no longer compare with it.
+	* requested), or null if none is eligible. Only legacy builds backed by packs expire by age.
 	*/
 	baseline: BuildSchema.nullable(),
 	/** The newest `BASELINE_RECENT` base-branch builds, whatever their status, newest first. */
@@ -6931,6 +7046,13 @@ const buildsResults = {
 	status: [200],
 	errors: ["results_not_ready"]
 };
+const buildsTests = {
+	...buildsResults,
+	id: "builds.tests",
+	path: "/v1/builds/{id}/tests",
+	summary: "Active screenshots in a build and their recent comparison history on the base branch.",
+	response: TestListSchema
+};
 const MAX_SCREENSHOT_PAGE = 1e3;
 const buildsScreenshots = {
 	id: "builds.screenshots",
@@ -7295,6 +7417,7 @@ const endpoints = {
 	"builds.list": buildsList,
 	"builds.get": buildsGet,
 	"builds.results": buildsResults,
+	"builds.tests": buildsTests,
 	"builds.screenshots": buildsScreenshots,
 	"builds.review": buildsReview,
 	"session.get": sessionGet,
@@ -7303,6 +7426,7 @@ const endpoints = {
 	"repos.builds.list": inRepository(buildsList, "repos.builds.list"),
 	"repos.builds.get": inRepository(buildsGet, "repos.builds.get"),
 	"repos.builds.results": inRepository(buildsResults, "repos.builds.results"),
+	"repos.builds.tests": inRepository(buildsTests, "repos.builds.tests"),
 	"repos.builds.screenshots": inRepository(buildsScreenshots, "repos.builds.screenshots"),
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
 	"builds.render": buildsRender,
@@ -7749,7 +7873,9 @@ const ScreenshotSidecarSchema = SidecarEntrySchema.extend({
 	name: ScreenshotNameSchema.optional(),
 	/** The PNG this describes; upload refuses a pair that doesn't match (an interrupted capture). */
 	sha256: Sha256Schema.optional(),
-	test: SidecarTestSchema.optional()
+	test: SidecarTestSchema.optional(),
+	capture_evidence: CaptureEvidenceSchema.optional(),
+	rerun: CaptureRerunSchema.optional()
 });
 /**
 * The shared sidecar earlier versions of `@visualtests/playwright` wrote, one per directory.
@@ -8018,7 +8144,8 @@ function apiOrigin(option, environment, fallback = DEFAULT_API) {
 * (the shared sidecar earlier versions of the capture SDK wrote) adds ignore rectangles and
 * metadata to the screenshots next to and below it.
 */
-async function scanScreenshots(dir, requireSidecars = false) {
+async function scanScreenshots(dir, options = {}) {
+	const { requireSidecars, shareRerun } = typeof options === "boolean" ? { requireSidecars: options } : options;
 	const all = await readdir(dir, {
 		recursive: true,
 		withFileTypes: true
@@ -8085,6 +8212,12 @@ async function scanScreenshots(dir, requireSidecars = false) {
 		};
 		if (extra) {
 			entry.ignore = extra.ignore;
+			entry.capture_evidence = extra.capture_evidence;
+			if (!captureSizeMatches(entry)) throw new Error(`${path}: capture evidence dimensions do not match the PNG`);
+			if (shareRerun && extra.rerun) {
+				const shared = SharedCaptureRerunSchema.safeParse(extra.rerun);
+				if (shared.success) entry.rerun_selector = shared.data;
+			}
 			const meta = extra.unstable ? {
 				...extra.meta,
 				unstable: true
@@ -8459,6 +8592,8 @@ function printUploadPreview(scan, input, shard, json, out) {
 		width: entry.width,
 		height: entry.height,
 		ignoreRects: entry.ignore.length,
+		capture_evidence: entry.capture_evidence,
+		rerun_selector: entry.rerun_selector,
 		unstable: entry.meta?.unstable === true
 	}));
 	const preview = {
@@ -8520,7 +8655,10 @@ async function uploadCommand(dir, values, deps) {
 		const event = git ?? await pullRequestHead(deps.env, deps.readText);
 		const headSha = values["head-sha"] ?? (event?.pr === pr ? event?.head_sha : void 0);
 		if (values["head-sha"] && pr === void 0) return failed("--head-sha is a pull request's head commit: give --pr too");
-		const scan = await (deps.scanScreenshots ?? scanScreenshots)(dir, values["require-sidecars"]);
+		const scan = await (deps.scanScreenshots ?? scanScreenshots)(dir, {
+			requireSidecars: values["require-sidecars"],
+			shareRerun: values["share-rerun"]
+		});
 		const { screenshots } = scan;
 		if (!screenshots.length && flags.shards === 1) return failed(`no .png files under ${dir}`);
 		const buildInput = CreateBuildSchema.parse({
@@ -8767,7 +8905,8 @@ function readInputs(env) {
 	for (const name of [
 		"fail-on-changes",
 		"allow-removals",
-		"require-sidecars"
+		"require-sidecars",
+		"share-rerun"
 	]) {
 		const raw = input(env, name);
 		if (TRUE.includes(raw)) enabled.add(name);
@@ -8788,6 +8927,7 @@ function readInputs(env) {
 		failOnChanges: enabled.has("fail-on-changes"),
 		allowRemovals: enabled.has("allow-removals"),
 		requireSidecars: enabled.has("require-sidecars"),
+		shareRerun: enabled.has("share-rerun"),
 		...shard && { shard },
 		...nonce && { nonce },
 		timeout: input(env, "timeout") || "10",
@@ -8816,6 +8956,7 @@ function uploadValues(inputs) {
 		"fail-on-changes": inputs.failOnChanges,
 		"allow-removals": inputs.allowRemovals,
 		"require-sidecars": inputs.requireSidecars,
+		"share-rerun": inputs.shareRerun,
 		...inputs.shard && {
 			shard: String(inputs.shard.index),
 			shards: String(inputs.shard.total)

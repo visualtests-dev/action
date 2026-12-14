@@ -198,6 +198,7 @@ If you were given access to the visualtests staging environment, point the actio
 | ------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `suite`             | (required)                    | The name of this set of screenshots, such as `pages`. Each suite has its own baseline.                           |
 | `path`              | `test-results`                | The folder of screenshots, relative to `working-directory`.                                                      |
+| `share-rerun`       | `false`                       | Share the Playwright file, line, config, project and title for rerunning the capture.                            |
 | `require-sidecars`  | `false`                       | Only upload images listed by capture metadata. Enable this for copied or renamed Playwright output.              |
 | `allow-removals`    | `false`                       | Allow an intentional bulk removal. Set the same value on every shard.                                            |
 | `fail-on-changes`   | `false`                       | Fail the step while the build has changes waiting for review.                                                    |
