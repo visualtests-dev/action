@@ -1368,7 +1368,7 @@ var Doc = class {
 	}
 };
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/versions.js
-const version = {
+const version$1 = {
 	major: 4,
 	minor: 6,
 	patch: 7
@@ -1379,7 +1379,7 @@ const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	inst ?? (inst = {});
 	inst._zod.def = def;
 	inst._zod.bag = inst._zod.bag || {};
-	inst._zod.version = version;
+	inst._zod.version = version$1;
 	const defChecks = inst._zod.def.checks;
 	const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
 	for (const ch of checks) for (const fn of ch._zod.onattach) fn(inst);
@@ -6393,6 +6393,8 @@ function referenceExplanation(suite, reason) {
 		case "ancestors_too_old": return `No reference for suite "${suite}". The matching ancestor builds were too old to use. Upload a fresh build of this suite on the base branch.`;
 	}
 }
+/** A caller-reported, versioned SDK identifier for diagnostics. */
+const SdkClientSchema = string().max(128).regex(/^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*@[0-9A-Za-z][0-9A-Za-z.+-]*$/);
 /** A build as the API returns it. */
 const BuildSchema = object({
 	id: string(),
@@ -6404,6 +6406,8 @@ const BuildSchema = object({
 	pr: number$1().int().positive().nullable(),
 	/** The pull request's head commit, where its check run is; null without `github` at create. */
 	head_sha: string().nullable(),
+	/** The SDK that created the build, when it identified itself. */
+	client: SdkClientSchema.optional(),
 	status: _enum(BUILD_STATUSES),
 	/** Why a build failed, when it did. */
 	error: string().nullable(),
@@ -8036,6 +8040,9 @@ const LegacySidecarSchema = object({
 	version: literal(1),
 	screenshots: record(ScreenshotNameSchema, SidecarEntrySchema)
 });
+// ../../packages/client/package.json
+var name = "@visualtests/client";
+var version = "0.1.1";
 // ../../packages/client/src/retry.ts
 function backoff(attempt, retryAfter, random = Math.random, now = Date.now) {
 	const delay = retryAfterMs(retryAfter, now);
@@ -8085,6 +8092,12 @@ async function retryFetch(fetch, url, init, options, networkError, prepare) {
 	}
 }
 // ../../packages/client/src/api.ts
+function sdkHeaders(name$1 = name, version$2 = version, runtime = "") {
+	return {
+		"user-agent": `${name$1.replace("@visualtests/", "visualtests-")}/${version$2}${runtime}`,
+		"x-visualtests-sdk": `${name$1}@${version$2}`
+	};
+}
 /**
 * The Access service token from `VISUALTESTS_ACCESS_CLIENT_ID` and `VISUALTESTS_ACCESS_CLIENT_SECRET`,
 * or undefined when neither is set. One without the other is a mistake worth stopping for: every
@@ -8136,12 +8149,14 @@ var ApiClient = class {
 	fetch;
 	retry;
 	access;
+	sdk;
 	constructor(options) {
 		this.baseUrl = options.baseUrl.replace(/\/+$/, "");
 		this.token = options.token;
 		this.fetch = options.fetch ?? fetch;
 		this.retry = options;
 		this.access = options.access;
+		this.sdk = options.sdk ?? sdkHeaders();
 	}
 	/**
 	* Call any endpoint by its id in `@visualtests/shared`'s `endpoints`, typed by its definition:
@@ -8218,7 +8233,8 @@ var ApiClient = class {
 	async request(method, path, options, repeatable = true) {
 		const headers = {
 			...options.headers,
-			...accessHeaders(this.access)
+			...accessHeaders(this.access),
+			...this.sdk
 		};
 		const token = this.token;
 		if (typeof token === "string" && token) headers.authorization = `Bearer ${token}`;
@@ -8865,7 +8881,8 @@ async function uploadCommand(dir, values, deps) {
 			token,
 			fetch: deps.fetch,
 			sleep: deps.sleep,
-			access
+			access,
+			sdk: deps.sdk
 		});
 		const failOnChanges = values["fail-on-changes"] === true;
 		let build;
@@ -9304,6 +9321,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.987b9303ad818f2f56d5fa0755d24d94d4c98f32", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
