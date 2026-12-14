@@ -6274,6 +6274,8 @@ const REVIEW_VIA = [
 	"api"
 ];
 const ReviewRequestSchema = object({
+	/** Match the build's review_revision (zero if absent). A successful conditional batch always advances it once. */
+	if_review_revision: number$1().int().nonnegative().optional(),
 	decisions: array(ReviewDecisionSchema).min(1).max(MAX_DECISIONS_PER_REVIEW).refine((items) => new Set(items.map((item) => item.name)).size === items.length, "names must be unique"),
 	/** Why, for the audit trail and the pull request comment. */
 	note: string().min(1).max(500).optional(),
@@ -6355,7 +6357,7 @@ const BuildSchema = object({
 	/** A CI re-run's link to the previous attempt's build; null (or absent) for any other build. */
 	rerun: RerunSchema.nullable().optional(),
 	counts: CountsSchema,
-	/** Changes when any screenshot decision changes, including swaps with equal totals. Absent before the first edit or on older builds. */
+	/** Advances on a decision change or an accepted conditional batch. Absent before the first edit or on older builds. */
 	review_revision: number$1().int().nonnegative().optional(),
 	/** Decisions on this build's changes, approved automatically or by a reviewer. */
 	review: object({
@@ -6457,6 +6459,8 @@ const ReviewResultSchema = object({
 const SuiteSummarySchema = object({
 	suite: string(),
 	build: BuildSchema,
+	/** Newest build with results, including mass-removal holds beyond the history window. Older servers omit it. */
+	latest_result_number: number$1().int().positive().nullable().optional(),
 	/** Earlier builds of this suite in the pull request, newest first. */
 	history: array(object({
 		id: string(),
@@ -7122,7 +7126,7 @@ const buildsReview = {
 	id: "builds.review",
 	method: "POST",
 	path: "/v1/builds/{id}/review",
-	summary: "Approve, reject or clear (null) decisions on a build's changes, in one batch.",
+	summary: "Approve, reject or clear (null) decisions in one batch. Supply if_review_revision to match and advance the build's review_revision (zero if absent), even when the verdict is unchanged.",
 	access: "review",
 	params: { id: buildId },
 	body: ReviewRequestSchema,
@@ -7130,6 +7134,7 @@ const buildsReview = {
 	status: [200],
 	errors: [
 		"stale_decision",
+		"stale_review",
 		"not_reviewable",
 		"superseded",
 		"agent_reviews_off"
