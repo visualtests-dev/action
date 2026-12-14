@@ -5999,6 +5999,25 @@ const CaptureEvidenceSchema = object({
 /** Rerun from the original working directory. Paths and titles stay local by default. */
 const text = string().min(1).max(1024).regex(/^[^\p{Cc}]+$/u);
 const relativeFile = text.refine((value) => !/^(?:\/|[a-z]:)|\\|(?:^|\/)\.\.(?:\/|$)/i.test(value));
+const resourceReference = /(?:\/\/\S|(?:data|blob):|[a-z][a-z\d+.-]*:\S|[?&][^\s=]+=)/i;
+/** Ladle source locations are relative to the project that built meta.json. */
+const localPath = relativeFile.refine((path) => !/[:?#&]|\/\//.test(path));
+const LadleLocationSchema = object({
+	file: localPath,
+	line: number$1().int().positive()
+});
+const LadleReplaySchema = object({
+	/** A checkout-relative build directory or a local development server origin. */
+	source: union([localPath, string().regex(/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/?$/)]),
+	viewports: array(string().regex(/^[\w.-]+=\d+x\d+(?:@\d+(?:\.\d+)?)?$/)).max(128).optional(),
+	timeout: number$1().min(1).optional(),
+	single_frame: literal(true).optional()
+});
+const LadleCaptureSchema = object({
+	story: relativeFile.regex(/^[^*:?"<>|]+$/).refine((id) => !resourceReference.test(id)),
+	location: LadleLocationSchema.optional(),
+	replay: LadleReplaySchema.optional()
+});
 const CaptureRerunSchema = object({
 	config: relativeFile.nullable(),
 	file: relativeFile,
@@ -6015,7 +6034,7 @@ const ReportableCaptureRerunSchema = CaptureRerunSchema.refine((rerun) => {
 		...paths,
 		rerun.project,
 		...rerun.title_path
-	].every((value) => !/(?:\/\/\S|(?:data|blob):|[a-z][a-z\d+.-]*:\S|[?&][^\s=]+=)/i.test(value));
+	].every((value) => !resourceReference.test(value));
 }, "a replay selector must not contain URLs or signed resource parameters");
 // ../../packages/shared/src/schemas.ts
 const Sha256Schema = string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
@@ -7902,7 +7921,9 @@ const ScreenshotSidecarSchema = SidecarEntrySchema.extend({
 	sha256: Sha256Schema.optional(),
 	test: SidecarTestSchema.optional(),
 	capture_evidence: CaptureEvidenceSchema.optional(),
-	rerun: CaptureRerunSchema.optional()
+	rerun: CaptureRerunSchema.optional(),
+	/** Local Ladle story identity and capture settings. Never uploaded. */
+	ladle: LadleCaptureSchema.optional().catch(void 0)
 });
 /**
 * The shared sidecar earlier versions of `@visualtests/playwright` wrote, one per directory.
@@ -8177,6 +8198,7 @@ async function scanScreenshots(dir, options = {}) {
 		recursive: true,
 		withFileTypes: true
 	});
+	if (all.some((file) => file.name === ".visualtests-ladle-in-progress" && basename(file.parentPath) === ".vt" && file.isFile())) throw new Error(`Ladle capture in progress or interrupted under ${dir}; finish or recover the capture before uploading`);
 	const paths = new Set(all.filter((file) => file.isFile()).map((file) => join(file.parentPath, file.name)));
 	const pngs = [...paths].filter((path) => path.toLowerCase().endsWith(".png")).sort();
 	const captured = pngs.filter((path) => paths.has(`${path}${SIDECAR_SUFFIX}`));
