@@ -5790,7 +5790,20 @@ function superRefine(fn, params) {
 function number(params) {
 	return /* @__PURE__ */ _coercedNumber(ZodNumber, params);
 }
-// ../../packages/shared/src/billing.ts
+const AutoTopUpAmount = number$1().int().min(2500).max(99999999);
+const AutoTopUpSetupSchema = object({
+	amount: AutoTopUpAmount,
+	threshold: number$1().int().positive().max(1e7),
+	monthly_limit: AutoTopUpAmount
+});
+const AutoTopUpRequestSchema = discriminatedUnion("action", [AutoTopUpSetupSchema.extend({ action: literal("enable") }), object({ action: literal("disable") })]);
+const AutoTopUpResponseSchema = object({ url: url().nullable() });
+const AutoTopUpStatusSchema = AutoTopUpSetupSchema.extend({ status: _enum([
+	"setup",
+	"enabled",
+	"paused",
+	"off"
+]) });
 /**
 * Billing's API shapes (docs/billing.md): an organization's month against its free allowance, its
 * paid credits, the packs for sale, and the staff grant. Credits are screenshots: one pays for one
@@ -5876,6 +5889,7 @@ const BillingSummarySchema = object({
 	}),
 	/** Whether the Stripe customer portal (receipts, saved cards) can be opened: after the first purchase. */
 	portal: boolean(),
+	auto_top_up: AutoTopUpStatusSchema.nullable().optional(),
 	packs: array(CreditPackSchema),
 	/** The lots with credits left, the one used next first: the soonest to expire. */
 	lots: array(CreditLotSchema),
@@ -7384,6 +7398,25 @@ const orgsBillingPortal = {
 		"billing_unavailable"
 	]
 };
+const orgsBillingAutoTopUp = {
+	id: "orgs.billing.auto-top-up",
+	method: "POST",
+	path: "/v1/orgs/{org}/billing/auto-top-up",
+	summary: "Enable automatic top-ups through Stripe card setup, or turn them off. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	body: AutoTopUpRequestSchema,
+	response: AutoTopUpResponseSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"no_billing_customer",
+		"billing_unavailable",
+		"bad_request",
+		"top_up_enabled"
+	]
+};
 /** The inbox's position: the last pull request of the previous page. */
 const INBOX_CURSOR_PATTERN = /^(\d{1,15}):([\w-]{1,64}):([1-9]\d{0,9})$/;
 const orgsSummary = {
@@ -7548,7 +7581,8 @@ const endpoints = {
 			"ref_mismatch",
 			"credits_exhausted",
 			"organization_suspended",
-			"too_many_pending_builds"
+			"too_many_pending_builds",
+			"registration_unavailable"
 		]
 	},
 	"builds.list": buildsList,
@@ -7593,7 +7627,8 @@ const endpoints = {
 			"shard_inherited",
 			"too_many_screenshots",
 			"manifest_budget_exceeded",
-			"credits_exhausted"
+			"credits_exhausted",
+			"registration_unavailable"
 		]
 	},
 	"packs.upload": {
@@ -7750,6 +7785,7 @@ const endpoints = {
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkout": orgsBillingCheckout,
 	"orgs.billing.portal": orgsBillingPortal,
+	"orgs.billing.auto-top-up": orgsBillingAutoTopUp,
 	"suites.settings.get": suitesSettingsGet,
 	"repos.suites.settings.get": inRepository(suitesSettingsGet, "repos.suites.settings.get"),
 	"suites.settings.put": suitesSettingsPut,
@@ -9334,7 +9370,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.5d0e182ed33f07118416b552ebb02d891c5ef590", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.368841160d97bbe1bcc891972533dd8d6c345b88", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
