@@ -7989,7 +7989,8 @@ const endpoints = {
 		errors: [
 			"github_identity_required",
 			"installation_not_found",
-			"installation_not_yours"
+			"installation_not_yours",
+			"github_unavailable"
 		]
 	},
 	"github.installations.link": {
@@ -8008,6 +8009,7 @@ const endpoints = {
 			"installation_not_yours",
 			"installation_inactive",
 			"installation_linked",
+			"github_unavailable",
 			"intake_paused",
 			"forbidden",
 			"organization_not_found",
@@ -9573,7 +9575,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1847424b26e3f28f304f04a3212a6685d1ecbf06", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.0ff2471c0b3c4e510e2fd7eb29d43a6fdde50abd", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
