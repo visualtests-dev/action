@@ -995,7 +995,7 @@ const uuid$1 = (version) => {
 	return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
 };
 /** Practical email validation */
-const email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+const email$1 = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
 const _emoji$1 = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`;
 function emoji() {
 	return new RegExp(_emoji$1, "u");
@@ -1530,7 +1530,7 @@ const $ZodUUID = /*@__PURE__*/ $constructor("$ZodUUID", (inst, def) => {
 	$ZodStringFormat.init(inst, def);
 });
 const $ZodEmail = /*@__PURE__*/ $constructor("$ZodEmail", (inst, def) => {
-	def.pattern ?? (def.pattern = email);
+	def.pattern ?? (def.pattern = email$1);
 	$ZodStringFormat.init(inst, def);
 });
 function canParseURL(input) {
@@ -5200,6 +5200,9 @@ const ZodEmail = /*@__PURE__*/ $constructor("ZodEmail", (inst, def) => {
 	$ZodEmail.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
+function email(params) {
+	return /* @__PURE__ */ _email(ZodEmail, params);
+}
 const ZodGUID = /*@__PURE__*/ $constructor("ZodGUID", (inst, def) => {
 	$ZodGUID.init(inst, def);
 	ZodStringFormat.init(inst, def);
@@ -6968,6 +6971,87 @@ function parseRect(raw) {
 		h
 	] : null;
 }
+// ../../packages/shared/src/api/organization-management.ts
+const AssignableRoleSchema = _enum([
+	"viewer",
+	"member",
+	"admin"
+]);
+const RoleSchema = _enum([
+	"viewer",
+	"member",
+	"admin",
+	"owner"
+]);
+const Id = string().min(1).max(128);
+const OrganizationMembersSchema = object({
+	mode: _enum([
+		"invite",
+		"directory",
+		"unavailable"
+	]),
+	roles: array(AssignableRoleSchema),
+	members: array(object({
+		id: Id,
+		name: string().nullable(),
+		email: email(),
+		role: RoleSchema.nullable(),
+		directory_managed: boolean(),
+		editable: boolean()
+	})),
+	invitations: array(object({
+		id: Id,
+		email: email(),
+		role: RoleSchema.nullable(),
+		state: _enum(["pending", "expired"]),
+		editable: boolean()
+	}))
+});
+const MembershipChangeSchema = discriminatedUnion("action", [
+	object({
+		action: literal("invite"),
+		email: email().max(254),
+		role: AssignableRoleSchema
+	}),
+	object({
+		action: literal("resend"),
+		id: Id
+	}),
+	object({
+		action: literal("cancel"),
+		id: Id
+	}),
+	object({
+		action: literal("role"),
+		id: Id,
+		role: AssignableRoleSchema
+	}),
+	object({
+		action: literal("remove"),
+		id: Id
+	})
+]);
+const ApiKeyScopeSchema = _enum(["upload", "review"]);
+const CreateApiKeySchema = object({
+	name: string().trim().min(1).max(80),
+	repository: string().min(1).max(128),
+	scopes: array(ApiKeyScopeSchema).min(1).max(2)
+});
+const ApiKeySchema = object({
+	id: Id,
+	name: string().nullable(),
+	repository: string(),
+	creator: string(),
+	scopes: array(ApiKeyScopeSchema),
+	created_at: number$1().int(),
+	last_used_at: number$1().int().nullable()
+});
+const ApiKeysSchema = object({ keys: array(ApiKeySchema) });
+const CreatedApiKeySchema = object({
+	key: ApiKeySchema,
+	secret: string()
+});
+const ManagementResultSchema = object({ ok: literal(true) });
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
 	description: "The build's id, `b_` and 32 hex digits.",
@@ -7036,12 +7120,6 @@ const FinalizeResultSchema = object({
 	review_url: url().optional()
 });
 const LogoutResultSchema = object({ signed_out: literal(true) });
-const RoleSchema = _enum([
-	"viewer",
-	"member",
-	"admin",
-	"owner"
-]);
 const BillingKindSchema = _enum(["self_serve", "enterprise"]);
 /** The signed-in person: who they are, their organizations and roles, and each one's repositories. */
 const MeSchema = object({
@@ -7440,6 +7518,87 @@ const orgsBillingPortal = {
 		"no_billing_customer",
 		"billing_unavailable"
 	]
+};
+const organizationManagementErrors = [
+	"organization_not_found",
+	"organization_suspended",
+	"forbidden",
+	"management_unavailable"
+];
+const orgsMembers = {
+	id: "orgs.members",
+	method: "GET",
+	path: "/v1/orgs/{org}/members",
+	summary: "List an organization's managed members and outstanding invitations. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	response: OrganizationMembersSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsMembersChange = {
+	id: "orgs.members.change",
+	method: "POST",
+	path: "/v1/orgs/{org}/members",
+	summary: "Manage an organization's invitations, member roles, and access. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	body: MembershipChangeSchema,
+	response: ManagementResultSchema,
+	status: [200],
+	errors: [
+		...organizationManagementErrors,
+		"not_found",
+		"membership_conflict"
+	]
+};
+const orgsApiKeys = {
+	id: "orgs.api-keys",
+	method: "GET",
+	path: "/v1/orgs/{org}/api-keys",
+	summary: "List active repository API keys without secrets. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	response: ApiKeysSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsApiKeysCreate = {
+	id: "orgs.api-keys.create",
+	method: "POST",
+	path: "/v1/orgs/{org}/api-keys",
+	summary: "Create a repository API key and return its secret once. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	body: CreateApiKeySchema,
+	response: CreatedApiKeySchema,
+	status: [201],
+	errors: [
+		...organizationManagementErrors,
+		"repository_not_found",
+		"repository_disabled"
+	]
+};
+const orgsApiKeysRevoke = {
+	id: "orgs.api-keys.revoke",
+	method: "DELETE",
+	path: "/v1/orgs/{org}/api-keys/{key}",
+	summary: "Revoke a repository API key. Owners and admins only.",
+	access: "session",
+	params: {
+		...organizationParams,
+		key: {
+			schema: string().regex(/^tok[a-z0-9]+$/),
+			description: "API key identifier.",
+			invalid: {
+				code: "not_found",
+				message: () => "No such API key."
+			}
+		}
+	},
+	response: ManagementResultSchema,
+	status: [200],
+	errors: [...organizationManagementErrors, "not_found"]
 };
 const orgsSsoPortal = {
 	id: "orgs.sso.portal",
@@ -7867,6 +8026,11 @@ const endpoints = {
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkout": orgsBillingCheckout,
 	"orgs.billing.portal": orgsBillingPortal,
+	"orgs.members": orgsMembers,
+	"orgs.members.change": orgsMembersChange,
+	"orgs.api-keys": orgsApiKeys,
+	"orgs.api-keys.create": orgsApiKeysCreate,
+	"orgs.api-keys.revoke": orgsApiKeysRevoke,
 	"orgs.sso.portal": orgsSsoPortal,
 	"orgs.billing.auto-top-up": orgsBillingAutoTopUp,
 	"suites.settings.get": suitesSettingsGet,
@@ -9405,7 +9569,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.54925cf6cc11d963ad67aa1f035c933c31764da9", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.ee7b08e89dbddaaa6f906958c386e83763b0a035", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
