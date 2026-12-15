@@ -13,6 +13,9 @@ OIDC token, so there is no secret to store or rotate.
 
 ## Quick start
 
+Add the repository to your GitHub App installation, link the installation to your organization in
+Visualtests if needed, and confirm the repository appears there.
+
 Capture screenshots in your Playwright tests with
 [`@visualtests/playwright`](https://github.com/visualtests-dev/sdk), then add the action after the
 tests:
@@ -52,6 +55,14 @@ visualtests hasn't seen, waits for the comparison, and prints a link to the revi
 shows the counts and the same link. When the build has no reference, the summary and check run
 explain what the service found when the build started. Check the reported suite and ancestor count
 if you expected an existing baseline.
+
+Land the workflow on your default branch and wait for an **accepted** build for each suite. A pull
+request that runs before this can report every screenshot as added. Once the baseline exists, make
+one visual change on a pull request and check the review link.
+
+For Ladle, copy the [Ladle workflow](https://github.com/visualtests-dev/sdk/blob/main/examples/ladle/visual.yml).
+It installs Chromium, captures the full Ladle build and uploads the PNGs with their sidecars after
+a successful capture.
 
 ## Permissions
 
@@ -164,9 +175,11 @@ A failed build fails the step either way.
 
 ## Ladle stories
 
-Capture a Ladle build with `visualtests-capture`, then upload its folder:
+Add [`@visualtests/capture`](https://github.com/visualtests-dev/sdk/tree/main/packages/capture) to
+your Ladle project's dev dependencies. Capture its build, then upload the resulting folder.
 
 ```yaml
+- run: pnpm exec visualtests-capture install --with-deps
 - run: pnpm exec ladle build
 - run: pnpm exec visualtests-capture ladle build --out visualtests
 - uses: visualtests-dev/action@<commit-sha>

@@ -7047,6 +7047,8 @@ const BillingKindSchema = _enum(["self_serve", "enterprise"]);
 const MeSchema = object({
 	/** The GitHub App for this environment, when configured. */
 	github_app_slug: string().optional(),
+	/** The upload origin when it is configured separately from the browser app. */
+	api_url: url().optional(),
 	user: object({
 		id: string(),
 		login: string(),
@@ -7106,7 +7108,7 @@ const repositoryParams = {
 const DevRepositorySchema = object({
 	org: string().regex(/^[a-z0-9-]{1,40}$/),
 	/** "owner/name", as GitHub would report it. */
-	repo: string().regex(/^[\w.-]+\/[\w.-]+$/),
+	repo: string().regex(/^[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/),
 	/** The GitHub repository id an OIDC token's `repository_id` claim would carry. */
 	github_repository_id: string().regex(/^[0-9]{1,20}$/).optional(),
 	scopes: array(_enum(["upload", "review"])).default(["upload", "review"]),
@@ -7141,6 +7143,7 @@ const DevRepositoryCreatedSchema = object({
 	org_id: string(),
 	repo_id: string(),
 	github_repository_id: string(),
+	review_url: url(),
 	/** The only place the token's secret ever appears. */
 	token: string()
 });
@@ -9402,7 +9405,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b9edf75624280d4be46ee2963038fea290e06e87", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.54925cf6cc11d963ad67aa1f035c933c31764da9", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
