@@ -9179,7 +9179,6 @@ async function uploadCommand(dir, values, deps) {
 			sdk: deps.sdk
 		});
 		const failOnChanges = values["fail-on-changes"] === true;
-		let polledForResult = false;
 		let build;
 		try {
 			build = await uploadShard({
@@ -9192,7 +9191,6 @@ async function uploadCommand(dir, values, deps) {
 				sleep: deps.sleep,
 				log: deps.out,
 				onBuild: (latest) => {
-					polledForResult = true;
 					seen.build = latest;
 				},
 				onFinalized: (finalized) => {
@@ -9212,11 +9210,14 @@ async function uploadCommand(dir, values, deps) {
 				timedOut: true
 			};
 		}
+		const refusal = build.rerun?.refused;
+		if (failOnChanges && !values["no-wait"] && build.status === "pending" && refusal) return {
+			...failed(`error: build #${build.number} could not reuse shards (${refusal}). Re-run all jobs to get a comparison result. Until then, --fail-on-changes can't pass it.`),
+			...seen
+		};
 		const changes = await report(client, build, seen.reviewUrl, deps);
-		const resultUnknown = failOnChanges && polledForResult && build.status === "pending";
-		if (resultUnknown) deps.err("error: its result isn't known yet, so --fail-on-changes can't pass it");
 		return {
-			code: resultUnknown ? 2 : exitCode(build, failOnChanges),
+			code: exitCode(build, failOnChanges),
 			build,
 			...seen.reviewUrl && { reviewUrl: seen.reviewUrl },
 			...changes && { changes }
@@ -9527,7 +9528,7 @@ function jobSummary(suite, outcome, minutes) {
 	const { changed, added, removed, unchanged } = build.counts;
 	lines.push("| Changed | Added | Removed | Unchanged |", "| ---: | ---: | ---: | ---: |", `| ${changed} | ${added} | ${removed} | ${unchanged} |`, "");
 	if (build.reference_reason) lines.push(markdownText(referenceExplanation(build.suite, build.reference_reason)), "");
-	const note = statusNote(build.status, outcome.timedOut === true, minutes);
+	const note = outcome.error ? null : statusNote(build.status, outcome.timedOut === true, minutes);
 	if (note) lines.push(note, "");
 	if (outcome.reviewUrl) {
 		const label = changed > 0 && build.status === "changes_requested" ? "Review the changes" : "Open the build";
@@ -9619,7 +9620,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1802f0a869bede85ba5ad2917dd152ca45ef888f", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.4ac5f1652c37140f6ebf513aecd165aae38150c9", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
