@@ -6,6 +6,7 @@ a comment that update as the build finishes and reviewers decide.
 
 The action is one JavaScript file with nothing to install. It authenticates with the job's GitHub
 OIDC token, so there is no secret to store or rotate.
+The job reports the build outcome, change counts, and review link. Open the review for individual screenshots.
 
 > **Pin a commit.** Until the first release, use the action at a full commit SHA from
 > [the `main` branch](https://github.com/visualtests-dev/action/commits/main), as in the examples

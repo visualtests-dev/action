@@ -9136,7 +9136,8 @@ async function uploadCommand(dir, values, deps) {
 	} catch (error) {
 		return failed(`error: ${error.message}`);
 	}
-	const token = values.token || deps.env.VISUALTESTS_TOKEN || githubOidcToken(deps.env, deps.fetch, Date.now, { sleep: deps.sleep });
+	const bearer = values.token || deps.env.VISUALTESTS_TOKEN;
+	const token = bearer || githubOidcToken(deps.env, deps.fetch, Date.now, { sleep: deps.sleep });
 	if (!token && !values["dry-run"]) return failed(await noTokenAdvice(deps));
 	let access;
 	try {
@@ -9230,7 +9231,7 @@ async function uploadCommand(dir, values, deps) {
 			...failed(`error: build #${build.number} could not reuse shards (${refusal}). Re-run all jobs to get a comparison result. Until then, --fail-on-changes can't pass it.`),
 			...seen
 		};
-		const changes = await report(client, build, seen.reviewUrl, deps);
+		const changes = await report(bearer ? client : void 0, build, seen.reviewUrl, deps);
 		return {
 			code: exitCode(build, failOnChanges),
 			build,
@@ -9348,6 +9349,7 @@ async function report(client, build, reviewUrl, deps) {
 	if (build.status === "pending") deps.err(waitingFor(build, deps.env.GITHUB_RUN_ATTEMPT));
 	if (build.error === "mass_removal") {
 		deps.err(removalWarning(build.counts));
+		if (!client) return void 0;
 		try {
 			const page = await client.screenshots(build.id, {
 				status: ["removed"],
@@ -9359,7 +9361,7 @@ async function report(client, build, reviewUrl, deps) {
 		}
 		return;
 	}
-	if (build.counts.changed === 0) return void 0;
+	if (!client || build.counts.changed === 0) return void 0;
 	const results = await client.results(build.id);
 	for (const line of changeLines(results)) deps.out(line);
 	return changedEntries(results);
@@ -9635,7 +9637,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.755add47f6e516e1728df6d777aea60c51eebd33", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.cd779c9745f739d1a7901ca8923dcde71c43fc57", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
