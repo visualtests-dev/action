@@ -9179,6 +9179,7 @@ async function uploadCommand(dir, values, deps) {
 			sdk: deps.sdk
 		});
 		const failOnChanges = values["fail-on-changes"] === true;
+		let polledForResult = false;
 		let build;
 		try {
 			build = await uploadShard({
@@ -9191,6 +9192,7 @@ async function uploadCommand(dir, values, deps) {
 				sleep: deps.sleep,
 				log: deps.out,
 				onBuild: (latest) => {
+					polledForResult = true;
 					seen.build = latest;
 				},
 				onFinalized: (finalized) => {
@@ -9211,8 +9213,10 @@ async function uploadCommand(dir, values, deps) {
 			};
 		}
 		const changes = await report(client, build, seen.reviewUrl, deps);
+		const resultUnknown = failOnChanges && polledForResult && build.status === "pending";
+		if (resultUnknown) deps.err("error: its result isn't known yet, so --fail-on-changes can't pass it");
 		return {
-			code: exitCode(build, failOnChanges),
+			code: resultUnknown ? 2 : exitCode(build, failOnChanges),
 			build,
 			...seen.reviewUrl && { reviewUrl: seen.reviewUrl },
 			...changes && { changes }
@@ -9615,7 +9619,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1d79063028a19f8bebe23a150b2785f16eb93d22", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1802f0a869bede85ba5ad2917dd152ca45ef888f", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
