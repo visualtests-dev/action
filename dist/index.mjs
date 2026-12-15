@@ -6663,6 +6663,8 @@ const OrgSummarySchema = object({
 		repositories: number$1().int().nonnegative()
 	}),
 	all_time: UsageTotalsSchema,
+	/** A completed upload included screenshots, even if the usage copy is still being retried. */
+	has_screenshot_history: boolean().optional(),
 	/** This month's screenshots against the free monthly allowance. */
 	free: object({
 		allowance: number$1().int().nonnegative(),
@@ -6670,6 +6672,8 @@ const OrgSummarySchema = object({
 		remaining: number$1().int().nonnegative(),
 		over: number$1().int().nonnegative()
 	}),
+	/** The paid credit ledger balance, excluding free screenshots. Older services omit it. */
+	credit_balance: number$1().int().optional(),
 	/** Pull requests built in the last `INBOX_DAYS` whose latest build of some suite awaits review. */
 	pulls_awaiting_review: number$1().int().nonnegative(),
 	/** Slugs of repositories whose pull requests couldn't be read just now: not in `pulls_awaiting_review`. */
@@ -7642,7 +7646,7 @@ const orgsSummary = {
 	id: "orgs.summary",
 	method: "GET",
 	path: "/v1/orgs/{org}/summary",
-	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, pull requests awaiting review, and the last 31 days of screenshots and builds (the whole month so far, always).",
+	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, the paid credit balance, pull requests awaiting review, and the last 31 days of screenshots and builds.",
 	access: "session",
 	params: organizationParams,
 	response: OrgSummarySchema,
@@ -9569,7 +9573,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.ee7b08e89dbddaaa6f906958c386e83763b0a035", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1847424b26e3f28f304f04a3212a6685d1ecbf06", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
