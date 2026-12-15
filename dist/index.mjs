@@ -7438,6 +7438,22 @@ const orgsBillingPortal = {
 		"billing_unavailable"
 	]
 };
+const orgsSsoPortal = {
+	id: "orgs.sso.portal",
+	method: "POST",
+	path: "/v1/orgs/{org}/sso/portal",
+	summary: "Open WorkOS SSO setup for a linked Enterprise organization. Owners and admins only.",
+	access: "session",
+	params: organizationParams,
+	response: RedirectSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"sso_not_configured",
+		"sso_unavailable"
+	]
+};
 const orgsBillingAutoTopUp = {
 	id: "orgs.billing.auto-top-up",
 	method: "POST",
@@ -7848,6 +7864,7 @@ const endpoints = {
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkout": orgsBillingCheckout,
 	"orgs.billing.portal": orgsBillingPortal,
+	"orgs.sso.portal": orgsSsoPortal,
 	"orgs.billing.auto-top-up": orgsBillingAutoTopUp,
 	"suites.settings.get": suitesSettingsGet,
 	"repos.suites.settings.get": inRepository(suitesSettingsGet, "repos.suites.settings.get"),
@@ -9385,7 +9402,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.ad48b4f38f801f2e0abbe4439ed1815cd96a043d", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b9edf75624280d4be46ee2963038fea290e06e87", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
