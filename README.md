@@ -79,6 +79,25 @@ the upload comes from; it's renewed during a long wait. Setting `permissions:` r
 defaults, so keep `contents: read` for `actions/checkout`. You can set them for the whole workflow
 or for one job.
 
+## Reviewing a filtered run
+
+For a separate pull-request job that runs a Playwright selection, keep the same suite name and
+set `subset: true` on the upload step. For example, after checkout and dependency setup:
+
+```yaml
+- run: pnpm exec playwright test --grep @checkout
+- uses: visualtests-dev/action@<commit-sha>
+  if: ${{ !cancelled() }}
+  with:
+    suite: pages
+    subset: true
+```
+
+The check is named `Visual tests (pages) · subset` and links directly to the selected build.
+Keep the regular full job on the default branch, using the same suite with `subset` omitted. Keep
+the regular full job on pull requests wherever the full-suite check is required.
+See the [subset builds guide](https://visualtests.dev/docs/#subset-builds) for examples and review coverage.
+
 ## Sharded tests
 
 When Playwright runs in shards across a matrix, give each shard's upload the same `shard` value
@@ -108,9 +127,9 @@ jobs:
 ```
 
 A shard that captured no visual screenshots still finalizes and costs zero screenshots.
-An empty first build always fails. If an all-empty matrix would remove any screenshots,
-the build fails pending review unless you set `allow-removals: true` on every shard.
-An already empty baseline has no removals to review.
+An all-empty subset or an empty first build fails. For a full build, an all-empty matrix that
+would remove screenshots requires review. Set `allow-removals: true` on every shard of a full build
+when those removals are intentional. An already empty baseline has no removals to review.
 Every shard must upload, or the build waits for the missing one: keep `if: ${{ !cancelled() }}` so a
 shard with a failing test still uploads its screenshots, and `fail-fast: false` so one failing shard
 doesn't cancel the others.
@@ -216,6 +235,7 @@ If you were given access to the visualtests staging environment, point the actio
 | `path`              | `test-results`                | The folder of screenshots, relative to `working-directory`.                                                      |
 | `share-rerun`       | `false`                       | Share the Playwright file, line, config, project and title for rerunning the capture.                            |
 | `require-sidecars`  | `false`                       | Only upload images listed by capture metadata. Enable this for copied or renamed Playwright output.              |
+| `subset`            | `false`                       | Compare only submitted screenshots. Use the same value on every shard.                                           |
 | `allow-removals`    | `false`                       | Allow an intentional bulk removal. Set the same value on every shard.                                            |
 | `fail-on-changes`   | `false`                       | Fail the step while the build has changes waiting for review.                                                    |
 | `shard`             |                               | This job's shard, as Playwright writes it: `1/4` to `4/4`.                                                       |

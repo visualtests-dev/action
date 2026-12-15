@@ -21,6 +21,10 @@ inputs:
   require-sidecars:
     description: Only upload images identified by visualtests metadata. Use for archived Playwright output.
     default: "false"
+  subset:
+    description: Compare only submitted screenshots and post a separate subset check.
+    required: false
+    default: "false"
   allow-removals:
     description: Allow this build to remove a large part of its reference suite.
     required: false
