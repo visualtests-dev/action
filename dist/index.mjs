@@ -6317,7 +6317,7 @@ const ResultEntrySchema = object({
 		number$1(),
 		boolean()
 	])).optional(),
-	/** The 32 largest changed regions, largest first. */
+	/** Up to 32 reported change regions, largest first. Nearby components can share a box. */
 	regions: array(RegionSchema).optional(),
 	/** The 1-bit change mask, at the head's size. Only for changed pairs. */
 	mask: LocationSchema.optional(),
@@ -9945,7 +9945,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.30cf9172f5e6d5e6ff5e1896ec78f8e107da7888", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.a7da036e878498d74ae4c868309c8e01df7d5960", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
