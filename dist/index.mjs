@@ -9531,6 +9531,7 @@ async function uploadShard(options) {
 	options.onBuild?.(created);
 	const reference = created.reference_reason ? referenceExplanation(created.suite, created.reference_reason) : `reference ${created.reference_build_id ?? "none"}`;
 	log(`${created.mode === "subset" ? "Subset build" : "Build"} #${created.number} (${created.id}), ${reference}`);
+	if (mode === "full" && created.reference_build_id === null) log("Screenshot removals could not be checked.");
 	const { missing } = await client.register(created.id, shard, entries);
 	try {
 		await uploadMissing(client, created.id, screenshots, missing, log);
@@ -10159,7 +10160,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9db6d0105784ee90f5b0e57ea955abbd04e35a12", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.bbbcf68674efeeeed20065521be3d529c4a6fbe0", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
