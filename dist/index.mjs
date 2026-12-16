@@ -5898,7 +5898,9 @@ const BillingSummarySchema = object({
 	/** Whether packs can be bought here, and if not, why. */
 	checkout: object({
 		available: boolean(),
-		message: string().nullable()
+		message: string().nullable(),
+		/** Server time in Unix milliseconds, used when starting a Checkout attempt. */
+		server_time_ms: Count.optional()
 	}),
 	/** Whether the Stripe customer portal (receipts, saved cards) can be opened: after the first purchase. */
 	portal: boolean(),
@@ -5922,6 +5924,9 @@ const BillingSummarySchema = object({
 	entries: array(CreditEntrySchema)
 });
 const CheckoutRequestSchema = object({ pack: string().min(1).max(100) });
+const CheckoutAttemptRequestSchema = CheckoutRequestSchema.extend({ 
+/** Server-aligned Unix milliseconds, then a random UUID v4. */
+attempt_id: string().regex(/^[0-9]{13}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) });
 /** A Stripe-hosted page to send the browser to: Checkout, or the customer portal. */
 const RedirectSchema = object({ url: url() });
 const StripeEventSchema = object({
@@ -7656,8 +7661,19 @@ const orgsBillingCheckout = {
 		"organization_not_found",
 		"forbidden",
 		"unknown_pack",
+		"checkout_attempt_expired",
+		"checkout_attempt_changed",
+		"checkout_attempt_pending",
+		"checkout_outcome_unknown",
 		"billing_unavailable"
 	]
+};
+const orgsBillingCheckoutAttempt = {
+	...orgsBillingCheckout,
+	id: "orgs.billing.checkoutAttempt",
+	path: "/v1/orgs/{org}/billing/checkout-attempt",
+	summary: "Start or retry one Checkout attempt for a credit pack. Owners and admins only.",
+	body: CheckoutAttemptRequestSchema
 };
 const orgsBillingPortal = {
 	id: "orgs.billing.portal",
@@ -8247,6 +8263,7 @@ const endpoints = {
 	"orgs.pulls": orgsPulls,
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkout": orgsBillingCheckout,
+	"orgs.billing.checkoutAttempt": orgsBillingCheckoutAttempt,
 	"orgs.billing.portal": orgsBillingPortal,
 	"orgs.members": orgsMembers,
 	"orgs.members.change": orgsMembersChange,
@@ -8832,6 +8849,7 @@ async function scanScreenshots(dir, options = {}) {
 		withFileTypes: true
 	});
 	if (all.some((file) => file.name === ".visualtests-ladle-in-progress" && basename(file.parentPath) === ".vt" && file.isFile())) throw new Error(`Ladle capture in progress or interrupted under ${dir}; finish or recover the capture before uploading`);
+	if (all.some((file) => file.name === ".visualtests-cypress-in-progress" && file.isFile())) throw new Error(`Cypress capture in progress or interrupted under ${dir}; rerun Cypress before uploading`);
 	const paths = new Set(all.filter((file) => file.isFile()).map((file) => join(file.parentPath, file.name)));
 	const pngs = [...paths].filter((path) => path.toLowerCase().endsWith(".png")).sort();
 	const captured = pngs.filter((path) => paths.has(`${path}${SIDECAR_SUFFIX}`));
@@ -9829,7 +9847,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.06b3d3066610749321c84c60217e8f507eda9cfb", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.aadfb237abe0c2b13f1a8c8e32ede73273ec3853", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
