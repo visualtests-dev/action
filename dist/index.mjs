@@ -6614,8 +6614,15 @@ const ReviewProgressSchema = object({
 	rejected: number$1().int().nonnegative(),
 	undecided: number$1().int().nonnegative()
 });
+const PullStateSchema = _enum([
+	"open",
+	"merged",
+	"closed"
+]);
 const PullViewSchema = object({
 	pr: number$1().int().positive(),
+	state: PullStateSchema.optional(),
+	title: string().nullable().optional(),
 	branch: string(),
 	commit: string(),
 	updated_at: number$1().int(),
@@ -6674,6 +6681,8 @@ const OrgBuildRefSchema = object({
 	mode: BuildSchema.shape.mode
 });
 const OrgSummarySchema = object({
+	/** The usage-only read skips live repository activity. */
+	usage_only: literal(true).optional(),
 	org: object({
 		id: string(),
 		slug: string(),
@@ -6743,6 +6752,8 @@ const OrgPullSchema = object({
 });
 const OrgPullPageSchema = object({
 	pulls: array(OrgPullSchema),
+	/** Confirms the inbox read considered only open pull requests. */
+	open_only: literal(true).optional(),
 	/** Pass as `cursor` for the next page; null on the last. */
 	next_cursor: string().nullable(),
 	/** Slugs of repositories whose pull requests couldn't be read just now: missing from this page. */
@@ -7486,6 +7497,32 @@ const pullsList = {
 	status: [200],
 	errors: []
 };
+const pullsSearch = {
+	...pullsList,
+	id: "pulls.search",
+	path: "/v1/pulls/search",
+	summary: "Search pull requests with builds by GitHub state, number, title or branch.",
+	access: "session",
+	permission: {
+		...readBuilds,
+		browserOnly: true,
+		message: "Sign in to search pull requests."
+	},
+	query: {
+		state: {
+			schema: PullStateSchema.optional(),
+			description: "Only pull requests in this GitHub state. Omit to show all states.",
+			invalid: {
+				code: "bad_request",
+				message: () => "state must be open, merged or closed"
+			}
+		},
+		q: queryString("Search for a pull request by number, title or branch.")
+	},
+	response: array(PullViewSchema),
+	status: [200],
+	errors: ["bad_request", "forbidden"]
+};
 const baselinesList = {
 	id: "baselines.list",
 	method: "GET",
@@ -7578,12 +7615,27 @@ const organizationParams = { org: {
 		message: (raw) => `no organization ${raw}`
 	}
 } };
+const membersManage = {
+	name: "members:manage",
+	fresh: true,
+	membershipUnavailable: "management_unavailable"
+};
+const apiKeysManage = {
+	name: "api-keys:manage",
+	fresh: true,
+	membershipUnavailable: "management_unavailable"
+};
+const billingManage = {
+	name: "billing:manage",
+	fresh: true
+};
 const orgsBilling = {
 	id: "orgs.billing",
 	method: "GET",
 	path: "/v1/orgs/{org}/billing",
 	summary: "An organization's billing: this month's screenshots against the free allowance, paid credits left, the packs for sale, and the latest purchases and grants.",
 	access: "session",
+	permission: null,
 	params: organizationParams,
 	response: BillingSummarySchema,
 	status: [200],
@@ -7595,6 +7647,7 @@ const orgsBillingCheckout = {
 	path: "/v1/orgs/{org}/billing/checkout",
 	summary: "Start buying a credit pack: a Stripe Checkout page to send the browser to. The credits arrive with Stripe's webhook once the payment succeeds. Owners and admins only.",
 	access: "session",
+	permission: billingManage,
 	params: organizationParams,
 	body: CheckoutRequestSchema,
 	response: RedirectSchema,
@@ -7612,6 +7665,7 @@ const orgsBillingPortal = {
 	path: "/v1/orgs/{org}/billing/portal",
 	summary: "Open the Stripe customer portal (receipts and saved cards) for an organization that has bought credits. Owners and admins only.",
 	access: "session",
+	permission: billingManage,
 	params: organizationParams,
 	response: RedirectSchema,
 	status: [200],
@@ -7634,6 +7688,7 @@ const orgsMembers = {
 	path: "/v1/orgs/{org}/members",
 	summary: "List an organization's managed members and outstanding invitations. Owners and admins only.",
 	access: "session",
+	permission: membersManage,
 	params: organizationParams,
 	response: OrganizationMembersSchema,
 	status: [200],
@@ -7645,6 +7700,7 @@ const orgsMembersChange = {
 	path: "/v1/orgs/{org}/members",
 	summary: "Manage an organization's invitations, member roles, and access. Owners and admins only.",
 	access: "session",
+	permission: membersManage,
 	params: organizationParams,
 	body: MembershipChangeSchema,
 	response: ManagementResultSchema,
@@ -7661,6 +7717,7 @@ const orgsApiKeys = {
 	path: "/v1/orgs/{org}/api-keys",
 	summary: "List active repository API keys without secrets. Owners and admins only.",
 	access: "session",
+	permission: apiKeysManage,
 	params: organizationParams,
 	response: ApiKeysSchema,
 	status: [200],
@@ -7672,6 +7729,7 @@ const orgsApiKeysCreate = {
 	path: "/v1/orgs/{org}/api-keys",
 	summary: "Create a repository API key and return its secret once. Owners and admins only.",
 	access: "session",
+	permission: apiKeysManage,
 	params: organizationParams,
 	body: CreateApiKeySchema,
 	response: CreatedApiKeySchema,
@@ -7688,6 +7746,7 @@ const orgsApiKeysRevoke = {
 	path: "/v1/orgs/{org}/api-keys/{key}",
 	summary: "Revoke a repository API key. Owners and admins only.",
 	access: "session",
+	permission: apiKeysManage,
 	params: {
 		...organizationParams,
 		key: {
@@ -7709,6 +7768,11 @@ const orgsSsoPortal = {
 	path: "/v1/orgs/{org}/sso/portal",
 	summary: "Open WorkOS SSO setup for a linked Enterprise organization. Owners and admins only.",
 	access: "session",
+	permission: {
+		name: "sso:configure",
+		fresh: true,
+		membershipUnavailable: "sso_unavailable"
+	},
 	params: organizationParams,
 	response: RedirectSchema,
 	status: [200],
@@ -7725,6 +7789,7 @@ const orgsBillingAutoTopUp = {
 	path: "/v1/orgs/{org}/billing/auto-top-up",
 	summary: "Set up a Stripe card, activate automatic top-up, or turn it off. Owners and admins only.",
 	access: "session",
+	permission: billingManage,
 	params: organizationParams,
 	body: AutoTopUpRequestSchema,
 	response: AutoTopUpResponseSchema,
@@ -7749,9 +7814,21 @@ const orgsSummary = {
 	access: "session",
 	permission: readBuilds,
 	params: organizationParams,
+	query: { usage_only: {
+		schema: literal("true").optional(),
+		description: "Return usage and credits without waiting on repository activity. The response marks live activity fields as unavailable with usage_only.",
+		invalid: {
+			code: "bad_request",
+			message: () => "usage_only must be true"
+		}
+	} },
 	response: OrgSummarySchema,
 	status: [200],
-	errors: ["organization_not_found", "wrong_object"]
+	errors: [
+		"bad_request",
+		"organization_not_found",
+		"wrong_object"
+	]
 };
 const orgsPulls = {
 	id: "orgs.pulls",
@@ -7942,6 +8019,7 @@ const endpoints = {
 	"builds.review": buildsReview,
 	"session.get": sessionGet,
 	"pulls.list": pullsList,
+	"pulls.search": pullsSearch,
 	"pulls.get": pullsGet,
 	"repos.builds.list": inRepository(buildsList, "repos.builds.list"),
 	"repos.builds.get": inRepository(buildsGet, "repos.builds.get"),
@@ -7974,6 +8052,7 @@ const endpoints = {
 	},
 	"repos.session.get": inRepository(sessionGet, "repos.session.get"),
 	"repos.pulls.list": inRepository(pullsList, "repos.pulls.list"),
+	"repos.pulls.search": inRepository(pullsSearch, "repos.pulls.search"),
 	"repos.pulls.get": inRepository(pullsGet, "repos.pulls.get"),
 	"baselines.list": baselinesList,
 	"repos.baselines.list": inRepository(baselinesList, "repos.baselines.list"),
@@ -9750,7 +9829,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.2857d1f2081a25555e18ec59754f86cb7f28916e", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.6cb6a15df40130b778bf077c39b57f616666eb16", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
