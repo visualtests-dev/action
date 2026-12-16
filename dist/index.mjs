@@ -6564,6 +6564,17 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	size_changed: boolean().optional(),
 	error: string().optional()
 });
+const ImageRenewalRequestSchema = object({ names: array(ScreenshotNameSchema).min(1).max(32) });
+const ImageRenewalSchema = object({
+	entries: array(ScreenshotViewSchema.pick({
+		name: true,
+		head: true,
+		base: true,
+		mask_url: true,
+		thumb_url: true
+	})).min(1).max(32),
+	urls_expire_at: number$1().int().positive()
+});
 const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
 const BuildSummarySchema = object({
 	build: BuildSchema,
@@ -6585,6 +6596,8 @@ const BuildSummarySchema = object({
 });
 const ScreenshotPageSchema = object({
 	build: BuildSchema,
+	/** Opaque identity of the shared decisions read with this page. Absent on older Workers. */
+	decision_snapshot: string().min(1).optional(),
 	/** False until the build has results; poll the build and ask again. */
 	ready: boolean(),
 	entries: array(ScreenshotViewSchema),
@@ -6594,6 +6607,32 @@ const ScreenshotPageSchema = object({
 	/** When the image URLs stop working, in seconds since the epoch. */
 	urls_expire_at: number$1().int().nullable()
 });
+/** Only immutable fields used to group, navigate and compare. No access tokens or private locations. */
+const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
+	name: true,
+	status: true,
+	meta: true,
+	regions: true,
+	fingerprint: true,
+	changed_pixels: true,
+	changed_ratio: true
+}).extend({
+	head: summaryImage,
+	base: summaryImage,
+	has_mask: boolean(),
+	capture_environment: CaptureEvidenceSchema.shape.environment
+});
+/** Sparse decisions on a page of immutable renders. An absent name is undecided. */
+const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
+	build: true,
+	ready: true,
+	next_cursor: true,
+	total: true
+}).extend({
+	decision_snapshot: string().min(1),
+	decisions: array(DecisionViewSchema)
+});
+const ReviewCatalogPageSchema = ReviewDecisionPageSchema.extend({ entries: array(ReviewCatalogEntrySchema) });
 const ReviewResultSchema = object({
 	build: BuildSchema,
 	decisions: array(DecisionViewSchema)
@@ -8042,6 +8081,40 @@ const endpoints = {
 	"repos.builds.results": inRepository(buildsResults, "repos.builds.results"),
 	"repos.builds.tests": inRepository(buildsTests, "repos.builds.tests"),
 	"repos.builds.screenshots": inRepository(buildsScreenshots, "repos.builds.screenshots"),
+	"repos.builds.review-catalog": {
+		...inRepository(buildsScreenshots, "repos.builds.review-catalog"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/review-catalog",
+		summary: "Review metadata and a separate decision snapshot for one page, without signed image URLs.",
+		response: ReviewCatalogPageSchema,
+		errors: ["results_not_ready"]
+	},
+	"repos.builds.review-decisions": {
+		...inRepository(buildsScreenshots, "repos.builds.review-decisions"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/review-decisions",
+		summary: "Refresh current decisions for a page of a previously loaded review catalog.",
+		response: ReviewDecisionPageSchema,
+		errors: ["results_not_ready"]
+	},
+	"repos.builds.image-urls": {
+		id: "repos.builds.image-urls",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/image-urls",
+		summary: "Renew signed image URLs for a visible window of screenshot names. Returns each requested name once.",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		body: ImageRenewalRequestSchema,
+		response: ImageRenewalSchema,
+		status: [200],
+		errors: [
+			"results_not_ready",
+			"screenshot_not_found",
+			"images_unavailable"
+		]
+	},
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
 	"builds.render": buildsRender,
 	"repos.builds.render": inRepository(buildsRender, "repos.builds.render"),
@@ -9847,7 +9920,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.acfce68141a2a32aedc823b8fd8c03efa0a31000", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.759c478ee11c8ba25857c86ca0f312fbad5e8ad7", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
