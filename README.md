@@ -65,6 +65,11 @@ For Ladle, copy the [Ladle workflow](https://github.com/visualtests-dev/sdk/blob
 It installs Chromium, captures the full Ladle build and uploads the PNGs with their sidecars after
 a successful capture.
 
+Use the same Action for the [Cypress GitHub preview](https://github.com/visualtests-dev/sdk/tree/main/examples/cypress),
+[Storybook](https://visualtests.dev/docs/#storybook), [Vitest Browser Mode](https://visualtests.dev/docs/#vitest),
+or a [static deployment](https://visualtests.dev/docs/#static-deployments). Wait for capture to
+succeed and set `path` and `suite` from the recipe. Omit `require-sidecars` when uploading plain PNGs.
+
 ## Permissions
 
 The job needs:
