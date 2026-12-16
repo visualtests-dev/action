@@ -6401,7 +6401,7 @@ const REVIEW_VIA = [
 const ReviewRequestSchema = object({
 	/** Match the build's review_revision (zero if absent). A successful conditional batch always advances it once. */
 	if_review_revision: number$1().int().nonnegative().optional(),
-	decisions: array(ReviewDecisionSchema).min(1).max(MAX_DECISIONS_PER_REVIEW).refine((items) => new Set(items.map((item) => item.name)).size === items.length, "names must be unique"),
+	decisions: array(ReviewDecisionSchema).max(MAX_DECISIONS_PER_REVIEW).refine((items) => new Set(items.map((item) => item.name)).size === items.length, "names must be unique"),
 	/** Why, for the audit trail and the pull request comment. */
 	note: string().min(1).max(500).optional(),
 	/**
@@ -6410,6 +6410,18 @@ const ReviewRequestSchema = object({
 	*/
 	via: _enum(REVIEW_VIA).optional(),
 	client: string().min(1).max(200).optional()
+}).refine(({ decisions, if_review_revision }) => decisions.length > 0 || if_review_revision !== void 0, {
+	path: ["decisions"],
+	message: "an empty review requires if_review_revision"
+}).meta({
+	if: { required: ["if_review_revision"] },
+	else: { properties: { decisions: { minItems: 1 } } }
+});
+/** A browser edit belongs to the account, revision and decisions that produced it. */
+const SessionReviewRequestSchema = ReviewRequestSchema.safeExtend({
+	if_reviewer: string().startsWith("user:").min(6).max(200),
+	if_review_revision: ReviewRequestSchema.shape.if_review_revision.unwrap(),
+	if_decision_snapshot: string().min(1).max(200)
 });
 /**
 * A re-run build's link to the previous attempt (`rerun_of` at create). Shards that don't register
@@ -6640,8 +6652,11 @@ const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
 const ReviewCatalogPageSchema = ReviewDecisionPageSchema.extend({ entries: array(ReviewCatalogEntrySchema) });
 const ReviewResultSchema = object({
 	build: BuildSchema,
-	decisions: array(DecisionViewSchema)
+	decisions: array(DecisionViewSchema),
+	/** A session receipt pins the next batch to the decisions just written. */
+	decision_snapshot: string().min(1).optional()
 });
+const SessionReviewResultSchema = ReviewResultSchema.required({ decision_snapshot: true });
 /** A pull request's latest build in one suite. */
 const SuiteSummarySchema = object({
 	suite: string(),
@@ -7461,7 +7476,7 @@ const buildsReview = {
 	id: "builds.review",
 	method: "POST",
 	path: "/v1/builds/{id}/review",
-	summary: "Approve, reject or clear (null) decisions in one batch. Supply if_review_revision to match and advance the build's review_revision (zero if absent), even when the verdict is unchanged.",
+	summary: "Approve, reject or clear (null) decisions in one batch. Supply if_review_revision to match and advance the build's review_revision (zero if absent), even when the verdict is unchanged. An empty batch requires if_review_revision and advances only the revision, preserving decision authors and timestamps.",
 	access: "review",
 	permission: { name: "reviews:decide" },
 	params: { id: buildId },
@@ -7474,7 +7489,8 @@ const buildsReview = {
 		"stale_review",
 		"not_reviewable",
 		"superseded",
-		"agent_reviews_off"
+		"agent_reviews_off",
+		"review_unavailable"
 	]
 };
 const renderInvalid = (what) => ({
@@ -8145,6 +8161,26 @@ const endpoints = {
 		]
 	},
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
+	"repos.builds.session-review": {
+		...inRepository(buildsReview, "repos.builds.session-review"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/session/review",
+		summary: "Save a browser review only if the signed-in user matches if_reviewer (user:<id>) and both if_review_revision and if_decision_snapshot are current. An empty batch advances only the revision. Use the returned revision and snapshot for the next batch.",
+		access: "session",
+		permission: {
+			name: "reviews:decide",
+			browserOnly: true
+		},
+		body: SessionReviewRequestSchema,
+		response: SessionReviewResultSchema,
+		errors: [
+			...buildsReview.errors,
+			"session_changed",
+			"repository_not_found",
+			"repository_disabled",
+			"auth_unavailable",
+			"wrong_object"
+		]
+	},
 	"repos.builds.github.replay": {
 		id: "repos.builds.github.replay",
 		method: "POST",
@@ -10123,7 +10159,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.51d15762c44826c4703bb944e44c7c0795167de4", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.cd575e25831b676086c8f66844a6f20f1bec7c94", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
