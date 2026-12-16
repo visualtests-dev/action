@@ -7159,7 +7159,8 @@ const PermissionSchema = _enum([
 	"api-keys:manage",
 	"billing:manage",
 	"sso:configure",
-	"installations:link"
+	"installations:link",
+	"github:replay"
 ]);
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
@@ -8116,6 +8117,30 @@ const endpoints = {
 		]
 	},
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
+	"repos.builds.github.replay": {
+		id: "repos.builds.github.replay",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/github/replay",
+		summary: "Queue parked GitHub updates for a build as an owner or admin signed in from the browser.",
+		access: "session",
+		permission: {
+			name: "github:replay",
+			browserOnly: true
+		},
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		response: object({ queued: boolean() }),
+		status: [200],
+		errors: [
+			"build_not_found",
+			"wrong_object",
+			"repository_disabled",
+			"auth_unavailable",
+			"github_unavailable"
+		]
+	},
 	"builds.render": buildsRender,
 	"repos.builds.render": inRepository(buildsRender, "repos.builds.render"),
 	"repos.builds.render-comparison": {
@@ -9920,7 +9945,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.759c478ee11c8ba25857c86ca0f312fbad5e8ad7", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.30cf9172f5e6d5e6ff5e1896ec78f8e107da7888", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
