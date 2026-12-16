@@ -10160,7 +10160,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.3007167d7f4d1b44587ef540cda754d1ac1fd0ae", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.8958f211a20b59e39d060d2ff832df1efb7e22c8", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
