@@ -7716,7 +7716,8 @@ const apiKeysManage = {
 };
 const billingManage = {
 	name: "billing:manage",
-	fresh: true
+	fresh: true,
+	membershipUnavailable: "billing_unavailable"
 };
 const orgsBilling = {
 	id: "orgs.billing",
@@ -7879,7 +7880,6 @@ const orgsSsoPortal = {
 	errors: [
 		"organization_not_found",
 		"forbidden",
-		"sso_not_configured",
 		"sso_unavailable"
 	]
 };
@@ -10160,7 +10160,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.bbbcf68674efeeeed20065521be3d529c4a6fbe0", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.23e656daa9ae5b8d2a7c8cc5fd93db95c2bb789b", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
