@@ -184,13 +184,26 @@ A failed build fails the step either way.
 
 ## Using the result
 
+Check `status` before using the counts. While a build is waiting for shards or still
+comparing, a zero is provisional. The step does not run again when the build finishes.
+Use the build link for a pending result or enable `fail-on-changes` to require a known result.
+
 ```yaml
-      - id: visual
-        uses: visualtests-dev/action@<commit-sha>
-        with:
-          suite: pages
-      - if: steps.visual.outputs.changed != '0'
-        run: echo "${{ steps.visual.outputs.changed }} changed: ${{ steps.visual.outputs.build-url }}"
+- id: visual
+  uses: visualtests-dev/action@<commit-sha>
+  with:
+    suite: pages
+- name: Report the comparison
+  env:
+    STATUS: ${{ steps.visual.outputs.status }}
+    CHANGED: ${{ steps.visual.outputs.changed }}
+    REVIEW_URL: ${{ steps.visual.outputs.build-url }}
+  run: |
+    case "$STATUS" in
+      passed|accepted|changes_requested|rejected)
+        if [ "$CHANGED" != "0" ]; then echo "$CHANGED changed. $REVIEW_URL"; fi ;;
+      *) echo "No final comparison yet. $REVIEW_URL" ;;
+    esac
 ```
 
 ## Ladle stories
@@ -288,8 +301,9 @@ legs of a matrix. Give each leg its own `suite`, or make them shards of one buil
 **The build is waiting for a shard.** One shard didn't upload. Make sure every shard's job runs the
 action, even when its tests fail (`if: ${{ !cancelled() }}`).
 
-**"Still comparing after 10 minute(s)".** A very large build took longer than `timeout`. The build
-carries on and its pull request check reports the result; raise `timeout` to wait longer.
+**"Still comparing after 10 minute(s)".** The comparison wait includes polls, retries and
+GitHub token renewal after upload. If the job runs out of time, the build
+carries on and its pull request check reports the result. Raise `timeout` to wait longer.
 
 ## Other CI systems
 
