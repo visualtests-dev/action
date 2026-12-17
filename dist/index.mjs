@@ -5923,10 +5923,11 @@ const BillingSummarySchema = object({
 	/** The latest purchases, grants, reversals and expiries, newest first. */
 	entries: array(CreditEntrySchema)
 });
-const CheckoutRequestSchema = object({ pack: string().min(1).max(100) });
-const CheckoutAttemptRequestSchema = CheckoutRequestSchema.extend({ 
-/** Server-aligned Unix milliseconds, then a random UUID v4. */
-attempt_id: string().regex(/^[0-9]{13}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) });
+const CheckoutAttemptRequestSchema = object({
+	pack: string().min(1).max(100),
+	/** Server-aligned Unix milliseconds, then a random UUID v4. */
+	attempt_id: string().regex(/^[0-9]{13}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+});
 /** A Stripe-hosted page to send the browser to: Checkout, or the customer portal. */
 const RedirectSchema = object({ url: url() });
 const StripeEventSchema = object({
@@ -6269,6 +6270,15 @@ const RegionSchema = object({
 	h: number$1().int().positive(),
 	pixels: number$1().int().positive()
 });
+object({
+	version: literal(1),
+	width: number$1().int().positive(),
+	height: number$1().int().positive(),
+	regions: array(RegionSchema).min(1).max(128)
+}).refine(({ width, height, regions }) => regions.every(({ x, y, w, h, pixels }) => x + w <= width && y + h <= height && pixels <= w * h), {
+	path: ["regions"],
+	message: "Region dimensions and pixel counts must fit the image"
+});
 const ENTRY_STATUSES = [
 	"unchanged",
 	"changed",
@@ -6323,6 +6333,10 @@ const ResultEntrySchema = object({
 	regions: array(RegionSchema).optional(),
 	/** The 1-bit change mask, at the head's size. Only for changed pairs. */
 	mask: LocationSchema.optional(),
+	/** Optional, versioned navigation geometry for this comparison. */
+	region_detail: LocationSchema.optional(),
+	/** Absent for legacy results, null for unavailable geometry, zero for a known empty list. */
+	region_count: number$1().int().nonnegative().nullable().optional(),
 	/** The head's 400 px wide thumbnail. */
 	thumb: LocationSchema.optional(),
 	/** Equal for identical changes on different screenshots (`fp1_…`); see diff-core's NOTES.md. */
@@ -6576,6 +6590,7 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	regions: array(RegionSchema).optional(),
 	/** The change mask and the head's thumbnail, as signed URLs like the images'. */
 	mask_url: string().optional(),
+	region_count: ResultEntrySchema.shape.region_count,
 	thumb_url: string().optional(),
 	fingerprint: string().optional(),
 	changed_pixels: number$1().int().nonnegative().optional(),
@@ -6590,6 +6605,8 @@ const ImageRenewalSchema = object({
 		head: true,
 		base: true,
 		mask_url: true,
+		region_count: true,
+		regions: true,
 		thumb_url: true
 	})).min(1).max(32),
 	urls_expire_at: number$1().int().positive()
@@ -6632,6 +6649,7 @@ const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
 	status: true,
 	meta: true,
 	regions: true,
+	region_count: true,
 	fingerprint: true,
 	changed_pixels: true,
 	changed_ratio: true
@@ -6773,8 +6791,8 @@ const OrgSummarySchema = object({
 		remaining: number$1().int().nonnegative(),
 		over: number$1().int().nonnegative()
 	}),
-	/** The paid credit ledger balance, excluding free screenshots. Older services omit it. */
-	credit_balance: number$1().int().optional(),
+	/** The paid credit ledger balance, excluding free screenshots. */
+	credit_balance: number$1().int(),
 	/** Pull requests built in the last `INBOX_DAYS` whose latest build of some suite awaits review. */
 	pulls_awaiting_review: number$1().int().nonnegative(),
 	/** Slugs of repositories whose pull requests couldn't be read just now: not in `pulls_awaiting_review`. */
@@ -6915,10 +6933,11 @@ object({
 	changed_pixels: number$1().int().nonnegative(),
 	changed_ratio: number$1().min(0).max(1),
 	size_changed: boolean(),
-	regions: array(RegionSchema),
 	fingerprint: string().nullable(),
 	/** SHA-256 of the mask PNG, which the consumer stored with this message's results. */
 	mask_sha256: Sha256Schema.nullable(),
+	region_detail_sha256: Sha256Schema.optional(),
+	region_count: number$1().int().nonnegative().nullable().optional(),
 	error: string().nullable()
 });
 // ../../packages/shared/src/api/organization-management.ts
@@ -7460,7 +7479,12 @@ const buildsScreenshots = {
 			description: "`true` (or `1`) leaves unchanged screenshots out.",
 			invalid: NEVER_INVALID
 		},
-		name: queryString("Only the screenshot with this name (a page of at most one entry).")
+		name: queryString("Only the screenshot with this name (a page of at most one entry)."),
+		include_regions: {
+			schema: string().transform((raw) => raw === "1" || raw === "true").optional(),
+			description: "Load change regions for this page and cap the page at 50 entries. Exact-name reads also load regions.",
+			invalid: NEVER_INVALID
+		}
 	},
 	response: ScreenshotPageSchema,
 	status: [200],
@@ -7725,15 +7749,15 @@ const orgsBilling = {
 	status: [200],
 	errors: ["organization_not_found"]
 };
-const orgsBillingCheckout = {
-	id: "orgs.billing.checkout",
+const orgsBillingCheckoutAttempt = {
+	id: "orgs.billing.checkoutAttempt",
 	method: "POST",
-	path: "/v1/orgs/{org}/billing/checkout",
-	summary: "Start buying a credit pack: a Stripe Checkout page to send the browser to. The credits arrive with Stripe's webhook once the payment succeeds. Owners and admins only.",
+	path: "/v1/orgs/{org}/billing/checkout-attempt",
+	summary: "Start or retry one Checkout attempt for a credit pack: a Stripe Checkout page to send the browser to. The credits arrive with Stripe's webhook once the payment succeeds. Owners and admins only.",
 	access: "session",
 	permission: billingManage,
 	params: organizationParams,
-	body: CheckoutRequestSchema,
+	body: CheckoutAttemptRequestSchema,
 	response: RedirectSchema,
 	status: [200],
 	errors: [
@@ -7746,13 +7770,6 @@ const orgsBillingCheckout = {
 		"checkout_outcome_unknown",
 		"billing_unavailable"
 	]
-};
-const orgsBillingCheckoutAttempt = {
-	...orgsBillingCheckout,
-	id: "orgs.billing.checkoutAttempt",
-	path: "/v1/orgs/{org}/billing/checkout-attempt",
-	summary: "Start or retry one Checkout attempt for a credit pack. Owners and admins only.",
-	body: CheckoutAttemptRequestSchema
 };
 const orgsBillingPortal = {
 	id: "orgs.billing.portal",
@@ -8025,7 +8042,7 @@ const endpoints = {
 			...repositoryParams,
 			id: buildId
 		},
-		summary: "Unsigned screenshot summaries in name order. Review includes changes, their decisions and largest regions. Comparison includes unchanged rows and omits review details.",
+		summary: "Unsigned screenshot summaries in name order. Review includes changes, decisions, and region counts when available. Comparison includes unchanged rows and omits review details.",
 		query: { view: {
 			schema: _enum(["review", "comparison"]).default("review"),
 			description: "review (default) or comparison. Decision is always null for comparison.",
@@ -8414,7 +8431,6 @@ const endpoints = {
 	},
 	"orgs.pulls": orgsPulls,
 	"orgs.billing": orgsBilling,
-	"orgs.billing.checkout": orgsBillingCheckout,
 	"orgs.billing.checkoutAttempt": orgsBillingCheckoutAttempt,
 	"orgs.billing.portal": orgsBillingPortal,
 	"orgs.members": orgsMembers,
@@ -9877,9 +9893,10 @@ function changeLines(results) {
 		if (entry.error) return `  ! ${entry.name}: not compared (${entry.error})`;
 		const pixels = (entry.changed_pixels ?? 0).toLocaleString("en-US");
 		const percent = ((entry.changed_ratio ?? 0) * 100).toFixed(2);
-		const regions = entry.regions?.length ?? 0;
+		const regions = entry.region_count ?? entry.regions?.length ?? 0;
+		const outlineCount = entry.region_count === null ? "" : ` in ${regions} region${regions === 1 ? "" : "s"}`;
 		const size = entry.size_changed ? ", size changed" : "";
-		return `  ~ ${entry.name}: ${pixels} px changed (${percent}%) in ${regions} region${regions === 1 ? "" : "s"}${size}`;
+		return `  ~ ${entry.name}: ${pixels} px changed (${percent}%)${outlineCount}${size}`;
 	});
 }
 function changedEntries(results) {
@@ -10189,7 +10206,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9c61618a1d929fa3cae6e922b5c8c5e468977504", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.d5d2206c7130111ec74d93bd9dbbc9d42bdf17a8", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
