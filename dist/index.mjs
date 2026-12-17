@@ -6189,6 +6189,8 @@ const CreateBuildSchema = object({
 	pr: number$1().int().positive().optional(),
 	/** First-parent ancestors of the rendered commit, nearest first. */
 	ancestors: array(CommitShaSchema).max(LIMITS.maxAncestors).default([]),
+	/** Restrict standalone reference candidates to captures on this build's branch. */
+	ancestor_scope: literal("same_branch").optional(),
 	shards: number$1().int().min(1).max(LIMITS.maxShards).default(1),
 	/** The same nonce joins the same build, so a re-run shard doesn't start a new one. */
 	nonce: string().min(1).max(200).optional(),
@@ -6209,6 +6211,9 @@ const CreateBuildSchema = object({
 }).refine((build) => build.github === void 0 || build.pr === void 0 || build.pr === build.github.pr, {
 	message: "pr and github.pr name different pull requests",
 	path: ["github", "pr"]
+}).refine((build) => build.ancestor_scope === void 0 || build.pr === void 0 && build.github === void 0, {
+	message: "ancestor_scope is only available outside pull requests",
+	path: ["ancestor_scope"]
 }).refine((build) => build.rerun_of === void 0 || build.nonce !== void 0 && build.nonce !== build.rerun_of, {
 	message: "rerun_of needs a nonce of this build's own, other than the one it names",
 	path: ["rerun_of"]
@@ -10184,7 +10189,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.e083394730713640c3ee23c12ce6ae54cd990cdf", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.853566b6e5872df0269341e2ede643d452126f5e", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
