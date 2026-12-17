@@ -1037,6 +1037,7 @@ const anyString = /^[\s\S]{0,}$/;
 const integer = /^-?\d+$/;
 const number$2 = /^-?\d+(?:\.\d+)?$/;
 const boolean$1 = /^(?:true|false)$/i;
+const _undefined$2 = /^undefined$/i;
 const lowercase = /^[^A-Z]*$/;
 const uppercase = /^[^a-z]*$/;
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/checks.js
@@ -1847,6 +1848,22 @@ const $ZodBoolean = /*@__PURE__*/ $constructor("$ZodBoolean", (inst, def) => {
 		if (typeof input === "boolean") return payload;
 		payload.issues.push({
 			expected: "boolean",
+			code: "invalid_type",
+			input,
+			inst
+		});
+		return payload;
+	};
+});
+const $ZodUndefined = /*@__PURE__*/ $constructor("$ZodUndefined", (inst, def) => {
+	$ZodType.init(inst, def);
+	inst._zod.pattern = _undefined$2;
+	inst._zod.values = /* @__PURE__ */ new Set([void 0]);
+	inst._zod.parse = (payload, _ctx) => {
+		const input = payload.value;
+		if (typeof input === "undefined") return payload;
+		payload.issues.push({
+			expected: "undefined",
 			code: "invalid_type",
 			input,
 			inst
@@ -3653,6 +3670,13 @@ function _boolean(Class, params) {
 	});
 }
 // @__NO_SIDE_EFFECTS__
+function _undefined$1(Class, params) {
+	return new Class({
+		type: "undefined",
+		...normalizeParams(params)
+	});
+}
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
 	return new Class({ type: "unknown" });
 }
@@ -4431,6 +4455,9 @@ const numberProcessor = (schema, ctx, _json, params) => {
 };
 const booleanProcessor = (_schema, _ctx, json, _params) => {
 	json.type = "boolean";
+};
+const undefinedProcessor = (schema, ctx, json, params) => {
+	handleUnrepresentable(schema, ctx, json, params, "Undefined cannot be represented in JSON Schema");
 };
 const neverProcessor = (_schema, _ctx, json, _params) => {
 	json.not = {};
@@ -5369,6 +5396,14 @@ const ZodBoolean = /*@__PURE__*/ $constructor("ZodBoolean", (inst, def) => {
 });
 function boolean(params) {
 	return /* @__PURE__ */ _boolean(ZodBoolean, params);
+}
+const ZodUndefined = /*@__PURE__*/ $constructor("ZodUndefined", (inst, def) => {
+	$ZodUndefined.init(inst, def);
+	ZodType.init(inst, def);
+	inst._zod.processJSONSchema = (ctx, json, params) => undefinedProcessor(inst, ctx, json, params);
+});
+function _undefined(params) {
+	return /* @__PURE__ */ _undefined$1(ZodUndefined, params);
 }
 const ZodUnknown = /*@__PURE__*/ $constructor("ZodUnknown", (inst, def) => {
 	$ZodUnknown.init(inst, def);
@@ -6567,7 +6602,7 @@ const DecisionViewSchema = object({
 	client: string().nullable().optional(),
 	note: string().nullable().optional()
 });
-/** An image the browser can load: a signed, cacheable URL. */
+/** An image the browser can load from an authenticated or signed URL. */
 const ImageViewSchema = object({
 	sha256: string(),
 	width: number$1().int().positive(),
@@ -6588,7 +6623,7 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	])).optional(),
 	/** From the diff engine, as on results entries: see `ResultEntrySchema`. */
 	regions: array(RegionSchema).optional(),
-	/** The change mask and the head's thumbnail, as signed URLs like the images'. */
+	/** URLs for the change mask and the head's thumbnail. */
 	mask_url: string().optional(),
 	region_count: ResultEntrySchema.shape.region_count,
 	thumb_url: string().optional(),
@@ -6611,6 +6646,7 @@ const ImageRenewalSchema = object({
 	})).min(1).max(32),
 	urls_expire_at: number$1().int().positive()
 });
+const ImageLinksSchema = ImageRenewalSchema.pick({ entries: true });
 const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
 const BuildSummarySchema = object({
 	build: BuildSchema,
@@ -6641,7 +6677,8 @@ const ScreenshotPageSchema = object({
 	/** Entries that match the filter, across every page. */
 	total: number$1().int().nonnegative(),
 	/** When the image URLs stop working, in seconds since the epoch. */
-	urls_expire_at: number$1().int().nullable()
+	urls_expire_at: number$1().int().nullable(),
+	image_access: literal("authenticated").optional()
 });
 /** Only immutable fields used to group, navigate and compare. No access tokens or private locations. */
 const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
@@ -7139,6 +7176,8 @@ const RENDER_LIMITS = {
 	maxEdge: 1568,
 	/** A rendered PNG larger than this is rendered again, smaller. */
 	maxPngBytes: 1048576,
+	/** Aggregate original or rendered comparison bytes, before base64. */
+	maxInlinePngBytes: 786432,
 	/** Context around a region's box when cropping to it, in pixels. */
 	regionPad: 48,
 	/** Images in one MCP tool result. */
@@ -7480,6 +7519,14 @@ const buildsScreenshots = {
 			invalid: NEVER_INVALID
 		},
 		name: queryString("Only the screenshot with this name (a page of at most one entry)."),
+		image_access: {
+			schema: literal("authenticated").optional(),
+			description: "Use authenticated PNG download links instead of signed URLs.",
+			invalid: {
+				code: "bad_request",
+				message: () => "image_access must be authenticated"
+			}
+		},
 		include_regions: {
 			schema: string().transform((raw) => raw === "1" || raw === "true").optional(),
 			description: "Load change regions for this page and cap the page at 50 entries. Exact-name reads also load regions.",
@@ -7489,6 +7536,57 @@ const buildsScreenshots = {
 	response: ScreenshotPageSchema,
 	status: [200],
 	errors: ["images_unavailable"]
+};
+const buildsImage = {
+	id: "builds.image",
+	method: "GET",
+	path: "/v1/builds/{id}/images/{sha256}",
+	summary: "Stream one original PNG from the build's published comparison.",
+	access: "credential",
+	permission: readBuilds,
+	params: {
+		id: buildId,
+		sha256: {
+			schema: Sha256Schema,
+			description: "Expected SHA-256 of the image.",
+			invalid: {
+				code: "bad_image_url",
+				message: () => "invalid image SHA-256"
+			}
+		}
+	},
+	query: {
+		name: {
+			schema: ScreenshotNameSchema,
+			description: "Exact name of the screenshot in the build.",
+			invalid: {
+				code: "bad_image_url",
+				message: () => "an exact screenshot name is required"
+			}
+		},
+		layer: {
+			schema: _enum([
+				"head",
+				"base",
+				"mask",
+				"thumb"
+			]),
+			description: "Screenshot layer to download.",
+			invalid: {
+				code: "bad_image_url",
+				message: () => "invalid image layer"
+			}
+		}
+	},
+	response: _undefined(),
+	responseContentType: "image/png",
+	status: [200],
+	errors: [
+		"bad_image_url",
+		"results_not_ready",
+		"screenshot_not_found",
+		"image_not_found"
+	]
 };
 const buildsReview = {
 	id: "builds.review",
@@ -8127,6 +8225,7 @@ const endpoints = {
 	"builds.results": buildsResults,
 	"builds.tests": buildsTests,
 	"builds.screenshots": buildsScreenshots,
+	"builds.image": buildsImage,
 	"builds.review": buildsReview,
 	"session.get": sessionGet,
 	"pulls.list": pullsList,
@@ -8137,6 +8236,7 @@ const endpoints = {
 	"repos.builds.results": inRepository(buildsResults, "repos.builds.results"),
 	"repos.builds.tests": inRepository(buildsTests, "repos.builds.tests"),
 	"repos.builds.screenshots": inRepository(buildsScreenshots, "repos.builds.screenshots"),
+	"repos.builds.image": inRepository(buildsImage, "repos.builds.image"),
 	"repos.builds.review-catalog": {
 		...inRepository(buildsScreenshots, "repos.builds.review-catalog"),
 		path: "/v1/repos/{org}/{repo}/builds/{id}/review-catalog",
@@ -8170,6 +8270,22 @@ const endpoints = {
 			"screenshot_not_found",
 			"images_unavailable"
 		]
+	},
+	"repos.builds.image-links": {
+		id: "repos.builds.image-links",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/image-links",
+		summary: "Authenticated image links for a visible window of screenshots.",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		body: ImageRenewalRequestSchema,
+		response: ImageLinksSchema,
+		status: [200],
+		errors: ["results_not_ready", "screenshot_not_found"]
 	},
 	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
 	"repos.builds.session-review": {
@@ -8229,7 +8345,14 @@ const endpoints = {
 			...repositoryParams,
 			id: buildId
 		},
-		query: { name: buildsRender.query.name },
+		query: {
+			name: buildsRender.query.name,
+			originals: {
+				schema: string().optional().transform((raw) => raw === "true"),
+				description: "Prefer originals when the PNGs fit the comparison response budget.",
+				invalid: NEVER_INVALID
+			}
+		},
 		response: RenderComparisonSchema,
 		status: [200],
 		errors: [
@@ -8860,11 +8983,18 @@ async function retryFetch(deadline, fetch, url, init, options, networkError, pre
 		};
 		const exchange = async (scope) => {
 			const response = await send(fetch, url, request.init, scope);
-			if (response.ok) return {
-				response,
-				attempt,
-				text: await response.text()
-			};
+			if (response.ok) {
+				if (options.readResponse) return {
+					response: await options.readResponse(response),
+					attempt,
+					text: ""
+				};
+				return {
+					response,
+					attempt,
+					text: await response.text()
+				};
+			}
 			const transient = response.status >= 500 || response.status === 429 || response.status === 408 && options.retryRequestTimeout !== false;
 			if (attempt < attempts && transient) {
 				const retryAfter = response.headers.get("retry-after");
@@ -9019,9 +9149,10 @@ var ApiClient = class {
 		return this.execute(id, input);
 	}
 	execute(id, input, parent) {
-		const { path, init } = buildEndpointRequest(endpoints[id], input);
+		const endpoint = endpoints[id];
+		const { path, init } = buildEndpointRequest(endpoint, input);
 		const repeatable = init.method === "GET" || REPLAYABLE_WRITES.has(id) || id === "builds.create" && input.body.nonce !== void 0;
-		return requestDeadline(this.retry, parent, (deadline) => this.request(path, init, repeatable, deadline));
+		return requestDeadline(this.retry, parent, (deadline) => this.request(path, init, repeatable, deadline, void 0, "responseContentType" in endpoint ? endpoint.responseContentType : void 0));
 	}
 	createBuild(body) {
 		return this.call("builds.create", { body });
@@ -9056,7 +9187,7 @@ var ApiClient = class {
 	results(buildId) {
 		return this.call("builds.results", { params: { id: buildId } });
 	}
-	/** One page of a build's screenshots, with decisions and signed image URLs (review scope). */
+	/** One page of a build's screenshots, with decisions and image links (review scope). */
 	screenshots(buildId, query = {}) {
 		return this.call("builds.screenshots", {
 			params: { id: buildId },
@@ -9074,7 +9205,7 @@ var ApiClient = class {
 	pull(pr) {
 		return this.call("pulls.get", { params: { pr } });
 	}
-	async request(path, { method, headers: contractHeaders, body }, repeatable, deadline, stream) {
+	async request(path, { method, headers: contractHeaders, body }, repeatable, deadline, stream, responseContentType) {
 		const headers = {
 			...contractHeaders,
 			...accessHeaders(this.access),
@@ -9090,9 +9221,13 @@ var ApiClient = class {
 			headers,
 			body,
 			redirect: "manual"
-		}, repeatable ? this.retry : {
+		}, {
 			...this.retry,
-			attempts: 1
+			attempts: repeatable ? this.retry.attempts : 1,
+			readResponse: responseContentType === void 0 ? void 0 : async (response) => {
+				if (response.headers.get("content-type") !== responseContentType) return response;
+				return new Response(await response.arrayBuffer(), response);
+			}
 		}, (error, attempts) => {
 			const cause = error?.cause?.code;
 			const detail = typeof cause === "string" && /^[A-Z0-9_]+$/.test(cause) ? cause : "network error";
@@ -9106,11 +9241,19 @@ var ApiClient = class {
 			const destination = location && URL.parse(location, target?.href)?.origin;
 			throw new ApiError(response.status, "redirected", `${operation} was redirected${destination ? ` to ${destination}` : ""} instead of answered: check --api is the visualtests API, and, behind Cloudflare Access, set VISUALTESTS_ACCESS_CLIENT_ID and VISUALTESTS_ACCESS_CLIENT_SECRET`);
 		}
-		if (response.ok) try {
-			return JSON.parse(text);
-		} catch {
-			const type = response.headers.get("content-type") ?? "no content type";
-			throw new ApiError(response.status, "not_json", `${operation} answered ${response.status} with ${type}, not JSON: is ${origin} the visualtests API?`);
+		if (response.ok) {
+			if (responseContentType !== void 0) {
+				const type = response.headers.get("content-type");
+				if (type === responseContentType) return response;
+				discard(response);
+				throw new ApiError(response.status, "unexpected_content_type", `${operation} expected ${responseContentType}; received ${type ?? "no content type"}.`);
+			}
+			try {
+				return JSON.parse(text);
+			} catch {
+				const type = response.headers.get("content-type") ?? "no content type";
+				throw new ApiError(response.status, "not_json", `${operation} answered ${response.status} with ${type}, not JSON: is ${origin} the visualtests API?`);
+			}
 		}
 		if (response.status === 429) {
 			const throttle = describeThrottle(response.headers, deadline.now);
@@ -10206,7 +10349,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.4dc54db29a06132440a96b3e0be21b813004c92e", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9ddfee9adef877c49bcb9ffd8b2e95ef833daccb", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
