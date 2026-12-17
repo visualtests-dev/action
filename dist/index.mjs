@@ -6395,30 +6395,43 @@ const CountsSchema = object({
 	removed: number$1().int().nonnegative()
 });
 const DECISIONS = ["approved", "rejected"];
+/** Annotations use original screenshot pixels. A single pixel is a pin. */
+const MAX_COMMENT_LENGTH = 2e3;
+const ReviewerSubjectSchema = string().startsWith("user:").min(6).max(200);
 const CommentInput = {
 	id: uuid(),
-	text: string().trim().min(1).max(2e3)
+	text: string().trim().min(1).max(MAX_COMMENT_LENGTH)
 };
+const StartAnnotationSchema = strictObject({
+	kind: literal("start"),
+	rect: RectSchema.optional().describe("Omit to comment on the whole screenshot."),
+	...CommentInput
+});
+const ReplyAnnotationSchema = strictObject({
+	kind: literal("reply"),
+	thread: uuid(),
+	...CommentInput
+});
+const ResolveAnnotationSchema = strictObject({
+	kind: literal("resolve"),
+	thread: uuid(),
+	resolved: boolean()
+});
 const AnnotationActionSchema = discriminatedUnion("kind", [
-	strictObject({
-		kind: literal("start"),
-		rect: RectSchema,
-		...CommentInput
-	}),
-	strictObject({
-		kind: literal("reply"),
-		thread: uuid(),
-		...CommentInput
-	}),
-	strictObject({
-		kind: literal("resolve"),
-		thread: uuid(),
-		resolved: boolean()
-	})
+	StartAnnotationSchema.extend({ rect: RectSchema }),
+	ReplyAnnotationSchema,
+	ResolveAnnotationSchema
+]);
+const CommentSession = { if_reviewer: ReviewerSubjectSchema };
+const SessionAnnotationActionSchema = discriminatedUnion("kind", [
+	StartAnnotationSchema.extend(CommentSession),
+	ReplyAnnotationSchema.extend(CommentSession),
+	ResolveAnnotationSchema.extend(CommentSession)
 ]);
 const AnnotationsSchema = array(object({
 	id: uuid(),
 	rect: RectSchema,
+	whole_screenshot: literal(true).optional().describe("When present, this thread has no image marker. Ignore rect."),
 	resolved: boolean(),
 	comments: array(object({
 		...CommentInput,
@@ -6470,7 +6483,7 @@ const ReviewRequestSchema = object({
 });
 /** A browser edit belongs to the account, revision and decisions that produced it. */
 const SessionReviewRequestSchema = ReviewRequestSchema.safeExtend({
-	if_reviewer: string().startsWith("user:").min(6).max(200),
+	if_reviewer: ReviewerSubjectSchema,
 	if_review_revision: ReviewRequestSchema.shape.if_review_revision.unwrap(),
 	if_decision_snapshot: string().min(1).max(200)
 });
@@ -8129,6 +8142,21 @@ const annotations = {
 		"forbidden"
 	]
 };
+const annotationUpdate = {
+	...annotations,
+	permission: {
+		name: "comments:write",
+		browserOnly: true,
+		message: "Sign in as a reviewer to comment."
+	},
+	method: "POST",
+	errors: [
+		...annotations.errors,
+		"screenshot_not_found",
+		"not_found",
+		"annotation_conflict"
+	]
+};
 const endpoints = {
 	"repos.builds.summary": {
 		id: "repos.builds.summary",
@@ -8170,24 +8198,24 @@ const endpoints = {
 		id: "repos.annotations.list",
 		permission: readComments,
 		method: "GET",
-		summary: "Discussion threads pinned to one screenshot. Signed-in repository members only."
+		summary: "Discussion threads on one screenshot. Signed-in repository members only."
 	},
 	"repos.annotations.update": {
-		...annotations,
+		...annotationUpdate,
 		id: "repos.annotations.update",
-		permission: {
-			name: "comments:write",
-			browserOnly: true,
-			message: "Sign in as a reviewer to comment."
-		},
-		method: "POST",
 		summary: "Pin a comment, reply, resolve or reopen a thread. Reuse the comment id when retrying.",
-		body: AnnotationActionSchema,
+		body: AnnotationActionSchema
+	},
+	"repos.annotations.session-update": {
+		...annotationUpdate,
+		id: "repos.annotations.session-update",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/session/annotations",
+		summary: "Save a browser comment only if the signed-in user matches if_reviewer. A new thread may omit its location.",
+		body: SessionAnnotationActionSchema,
 		errors: [
-			...annotations.errors,
-			"screenshot_not_found",
-			"not_found",
-			"annotation_conflict"
+			...annotationUpdate.errors,
+			"session_changed",
+			"annotation_unavailable"
 		]
 	},
 	"health.get": {
@@ -10349,7 +10377,7 @@ const exec = promisify(execFile);
 process.exitCode = await runAction({
 	env: process.env,
 	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.08b5ca91dd4bc8ff28a794e73582a7d7ad0740f8", ` (node ${process.versions.node}; ${process.platform})`),
+	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.03d7503cfa08cdfb730e4c1c272c2cd93adabe5c", ` (node ${process.versions.node}; ${process.platform})`),
 	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 	readText: (path) => readFile(path, "utf8"),
 	log: (line) => console.log(line),
