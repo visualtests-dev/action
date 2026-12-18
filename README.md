@@ -4,13 +4,13 @@ Uploads your screenshots to [visualtests](https://visualtests.dev), compares the
 baseline, and links to the review. On pull requests, the visualtests GitHub App also adds a check and
 a comment that update as the build finishes and reviewers decide.
 
-The action is one JavaScript file with nothing to install. It authenticates with the job's GitHub
-OIDC token, so there is no secret to store or rotate.
-The job reports the build outcome, change counts, and review link. Open the review for individual screenshots.
+The upload action reads screenshots from your test output. The Ladle and Storybook actions capture
+a static build first. All three use the job's GitHub OIDC token and report change counts and a
+review link.
 
-> **Pin a commit.** Until the first release, use the action at a full commit SHA from
+> **Pin a commit.** Use a full commit SHA from
 > [the `main` branch](https://github.com/visualtests-dev/action/commits/main), as in the examples
-> below (`visualtests-dev/action@<commit-sha>`). A `v1` tag will follow.
+> below (`visualtests-dev/action@<commit-sha>`).
 
 ## Quick start
 
@@ -61,14 +61,78 @@ Land the workflow on your default branch and wait for an **accepted** build for 
 request that runs before this can report every screenshot as added. Once the baseline exists, make
 one visual change on a pull request and check the review link.
 
-For Ladle, copy the [Ladle workflow](https://github.com/visualtests-dev/sdk/blob/main/examples/ladle/visual.yml).
-It installs Chromium, captures the full Ladle build and uploads the PNGs with their sidecars after
-a successful capture.
-
-Use the same Action for the [Cypress GitHub preview](https://github.com/visualtests-dev/sdk/tree/main/examples/cypress),
-[Storybook](https://visualtests.dev/docs/#storybook), [Vitest Browser Mode](https://visualtests.dev/docs/#vitest),
-or a [static deployment](https://visualtests.dev/docs/#static-deployments). Wait for capture to
+Use the same Action for [Vitest Browser Mode](https://visualtests.dev/docs/#vitest) or a
+[static deployment](https://visualtests.dev/docs/#static-deployments). Wait for capture to
 succeed and set `path` and `suite` from the recipe. Omit `require-sidecars` when uploading plain PNGs.
+
+## Upload Cypress captures
+
+Use `cypress run` or the [official Cypress Action](https://docs.cypress.io/app/continuous-integration/github-actions)
+to run your tests. The [Cypress workflow example](https://github.com/visualtests-dev/sdk/tree/main/examples/cypress#run-on-github-actions)
+saves the SDK's captures after a successful run, then uploads them with the standard Visualtests
+Action. Only the upload job needs `id-token: write`.
+
+## Capture Ladle or Storybook
+
+Copy the [Storybook workflow](examples/storybook.yml) or [Ladle workflow](examples/ladle.yml).
+Each builds your stories and runs the matching Action in the same job. The Action checks the
+build and story selection before installing Chromium, then uploads after capture succeeds.
+On the default branch, wait for an accepted build. Make a visible change in a pull request and
+open the review link from the Action's job summary.
+
+For a project in a subdirectory such as `web/`, set `working-directory: web` on the build step
+and under `with:` on the capture step. If you customized the build output, set `build-dir` relative
+to that project directory.
+
+```yaml
+- run: pnpm exec storybook build
+- uses: visualtests-dev/action/storybook@<commit-sha>
+```
+
+### Modes and viewports
+
+For a Storybook that defines a string global such as `theme`, you can add
+`modes: '{"light":{"theme":"light"},"dark":{"theme":"dark"}}'` under the Action step's `with:`.
+Each mode gets its own screenshot at every selected viewport. If a story fixes a global to a
+different value, capture reports the mismatch. Storybook captures the viewport by default.
+Set `full-page: true` to include scrollable content.
+
+Both actions default to `desktop=1280x800`. To capture desktop and mobile, list both sizes in
+`viewports`, as in this Ladle example. Storybook uses the same input.
+
+```yaml
+- run: pnpm exec ladle build
+- uses: visualtests-dev/action/ladle@<commit-sha>
+  with:
+    viewports: |
+      desktop=1280x800
+      mobile=390x844
+```
+
+Storybook's viewport toolbar changes its preview in the Storybook UI. The action uses the browser
+sizes in `viewports`. Ladle captures the full page by default. In a Ladle story,
+`meta.visualtests` can override `viewports` or set `fullPage: false` to capture the viewport only.
+
+If you already have a baseline, use the existing `suite` and keep the viewport names and sizes.
+If switching from a custom capture changes screenshot names, seed the new names on your default
+branch before reviewing pull requests against them.
+
+| Input                | Default                       | What it is                                                                                                  |
+| -------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `build-dir`          | `storybook-static` or `build` | Static build directory, relative to `working-directory`.                                                    |
+| `working-directory`  | `.`                           | Project directory in the checkout.                                                                          |
+| `suite`              | `storybook` or `ladle`        | Name of the suite and its baseline.                                                                         |
+| `viewports`          | `desktop=1280x800`            | One `name=WIDTHxHEIGHT[@SCALE]` per line.                                                                   |
+| `include`, `exclude` | all stories                   | One story ID pattern per line. Use `*` as a wildcard.                                                       |
+| `subset`             | `false`                       | Compare only submitted screenshots. Use the regular suite name and keep full builds on your default branch. |
+| `fail-on-changes`    | `false`                       | Fail the step when there are changes to review.                                                             |
+| `install-deps`       | `true` on Linux               | Set to `false` when the runner already has Chromium's system dependencies.                                  |
+| `modes`              |                               | Storybook only. JSON object mapping mode names to Storybook globals.                                        |
+| `full-page`          | `false`                       | Storybook only. Capture the entire scrollable page.                                                         |
+
+The story actions return the same [outputs](#outputs) as the upload action. For separate capture and
+upload steps, see the [Ladle workflow](https://github.com/visualtests-dev/sdk/blob/main/examples/ladle/visual.yml)
+or [Storybook workflow](https://github.com/visualtests-dev/sdk/blob/main/examples/storybook/visual.yml).
 
 ## Permissions
 
@@ -277,6 +341,11 @@ If you were given access to the visualtests staging environment, point the actio
 | `unchanged`    | How many are unchanged.                                                                                                                                                                                |
 
 ## Troubleshooting
+
+**"Checking the story capture plan failed".** Build your stories before the Action runs.
+The job summary shows the missing file, invalid setting, or unmatched filter. For filters,
+[list the story IDs locally](https://github.com/visualtests-dev/sdk/tree/main/packages/capture)
+before setting `include` or `exclude`.
 
 **"This job can't get a GitHub OIDC token".** Add `id-token: write` (and `contents: read`) to the
 job's or the workflow's `permissions:`, as in [Permissions](#permissions).

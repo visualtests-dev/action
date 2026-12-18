@@ -1,0 +1,56 @@
+name: visualtests Ladle
+description: Capture a built Ladle and review the screenshots in visualtests.
+author: visualtests
+branding:
+  icon: eye
+  color: purple
+
+inputs:
+  build-dir:
+    description: Directory containing the built Ladle, relative to working-directory.
+    default: build
+  suite:
+    description: The suite name for the baseline and pull request check.
+    default: ladle
+  working-directory:
+    description: The directory containing the Ladle project.
+    default: "."
+  viewports:
+    description: One name=WIDTHxHEIGHT[@SCALE] viewport per line. Defaults to desktop=1280x800.
+  install-deps:
+    description: Install Chromium system dependencies on Linux. Set to false on an already prepared runner.
+  include:
+    description: Story IDs to capture, one pattern per line.
+  exclude:
+    description: Story IDs to skip, one pattern per line.
+  subset:
+    description: Compare the selected screenshots without treating omitted screenshots as removed.
+    default: "false"
+  fail-on-changes:
+    description: Fail the step when the visual review has changes.
+    default: "false"
+
+outputs:
+  build-url:
+    description: The page to review the build on (the pull request's page for a pull request).
+  build-id:
+    description: The build's id.
+  build-number:
+    description: The build's number in this repository.
+  status:
+    description: >-
+      The build's status: passed, changes_requested, accepted, rejected, failed, expired,
+      superseded, pending (waiting for other shards) or one still being compared; `error` when
+      nothing was uploaded.
+  changed:
+    description: How many screenshots changed.
+  added:
+    description: How many screenshots are new.
+  removed:
+    description: How many screenshots are gone.
+  unchanged:
+    description: How many screenshots are unchanged.
+
+runs:
+  using: node24
+  main: index.mjs

@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
-import { appendFile, open as open$1, readFile, readdir } from "node:fs/promises";
-import { promisify } from "node:util";
 import { createReadStream } from "node:fs";
+import { appendFile, open as open$1, readFile, readdir } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { arrayBuffer } from "node:stream/consumers";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 // ../../packages/shared/src/api/endpoint.ts
 /** The path with its parameters filled in, each URI-encoded. */
 function endpointPath(endpoint, params = {}) {
@@ -6121,6 +6121,8 @@ const relativeFile = text.refine((value) => !/^(?:\/|[a-z]:)|\\|(?:^|\/)\.\.(?:\
 const resourceReference = /(?:\/\/\S|(?:data|blob):|[a-z][a-z\d+.-]*:\S|[?&][^\s=]+=)/i;
 /** Ladle source locations are relative to the project that built meta.json. */
 const localPath = relativeFile.refine((path) => !/[:?#&]|\/\//.test(path));
+const viewportSpec = string().regex(/^[\w.-]+=\d+x\d+(?:@\d+(?:\.\d+)?)?$/);
+const storyId = relativeFile.regex(/^[^*:?"<>|]+$/).refine((id) => !resourceReference.test(id));
 const LadleLocationSchema = object({
 	file: localPath,
 	line: number$1().int().positive()
@@ -6128,14 +6130,31 @@ const LadleLocationSchema = object({
 const LadleReplaySchema = object({
 	/** A checkout-relative build directory or a local development server origin. */
 	source: union([localPath, string().regex(/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/?$/)]),
-	viewports: array(string().regex(/^[\w.-]+=\d+x\d+(?:@\d+(?:\.\d+)?)?$/)).max(128).optional(),
+	viewports: array(viewportSpec).max(128).optional(),
 	timeout: number$1().min(1).optional(),
 	single_frame: literal(true).optional()
 });
 const LadleCaptureSchema = object({
-	story: relativeFile.regex(/^[^*:?"<>|]+$/).refine((id) => !resourceReference.test(id)),
+	story: storyId,
 	location: LadleLocationSchema.optional(),
 	replay: LadleReplaySchema.optional()
+});
+const storybookModeName = string().regex(/^[\w-][\w.-]*$/, "mode names may use letters, numbers, underscores, hyphens and non-leading dots");
+const storybookGlobals = record(string().regex(/^[\w-]+$/, "global names may use letters, numbers, underscores and hyphens"), string().regex(/^[\w -]+$/, "global values may use letters, numbers, spaces, underscores and hyphens").refine((value) => !/^-?\d+$/.test(value), "Storybook converts numeric strings in URLs to numbers. Use a non-numeric global value.")).refine((globals) => Object.keys(globals).length > 0, "each mode needs at least one Storybook global");
+record(storybookModeName, storybookGlobals);
+const StorybookCaptureSchema = object({
+	story: storyId,
+	replay: object({
+		source: localPath,
+		viewport: viewportSpec,
+		mode: object({
+			name: storybookModeName,
+			globals: storybookGlobals
+		}).optional(),
+		timeout: number$1().min(1).max(0x7fffffff).optional(),
+		single_frame: boolean(),
+		full_page: boolean()
+	}).optional()
 });
 const CaptureRerunSchema = object({
 	config: relativeFile.nullable(),
@@ -8892,7 +8911,9 @@ const ScreenshotSidecarSchema = SidecarEntrySchema.extend({
 	capture_evidence: CaptureEvidenceSchema.optional(),
 	rerun: CaptureRerunSchema.optional(),
 	/** Local Ladle story identity and capture settings. Never uploaded. */
-	ladle: LadleCaptureSchema.optional().catch(void 0)
+	ladle: LadleCaptureSchema.optional().catch(void 0),
+	/** Local Storybook story identity and capture settings. Never uploaded. */
+	storybook: StorybookCaptureSchema.optional().catch(void 0)
 });
 // ../../packages/client/package.json
 var name = "@visualtests/client";
@@ -9327,7 +9348,7 @@ async function scanScreenshots(dir, options = {}) {
 		recursive: true,
 		withFileTypes: true
 	});
-	if (all.some((file) => file.name === ".visualtests-ladle-in-progress" && basename(file.parentPath) === ".vt" && file.isFile())) throw new Error(`Ladle capture in progress or interrupted under ${dir}; finish or recover the capture before uploading`);
+	if (all.some((file) => file.name === ".visualtests-ladle-in-progress" && basename(file.parentPath) === ".vt" && file.isFile())) throw new Error(`Story capture in progress or interrupted under ${dir}; finish or recover the capture before uploading`);
 	if (all.some((file) => file.name === ".visualtests-cypress-in-progress" && file.isFile())) throw new Error(`Cypress capture in progress or interrupted under ${dir}; rerun Cypress before uploading`);
 	const paths = new Set(all.filter((file) => file.isFile()).map((file) => join(file.parentPath, file.name)));
 	const pngs = [...paths].filter((path) => path.toLowerCase().endsWith(".png")).sort();
@@ -10337,33 +10358,39 @@ function annotate(line) {
 }
 // src/run.ts
 /** Runs the action; the process's exit code: 0, or 1 when the step fails. */
-async function runAction(deps) {
+async function runAction(deps, capture) {
 	const { env } = deps;
 	const inputs = readInputs(env);
-	if (typeof inputs === "string") {
-		deps.log(command("error", inputs));
-		return 1;
-	}
 	const report = async (outcome) => {
 		if (env.GITHUB_OUTPUT) await deps.appendFile(env.GITHUB_OUTPUT, outputFile(outputsOf(outcome), deps.delimiter()));
-		if (env.GITHUB_STEP_SUMMARY) await deps.appendFile(env.GITHUB_STEP_SUMMARY, jobSummary(inputs.suite, outcome, inputs.timeout));
+		if (env.GITHUB_STEP_SUMMARY) {
+			const [suite, timeout] = typeof inputs === "string" ? [input(env, "suite"), ""] : [inputs.suite, inputs.timeout];
+			await deps.appendFile(env.GITHUB_STEP_SUMMARY, jobSummary(suite || "upload", outcome, timeout));
+		}
 	};
-	const blocked = await preflight(env, deps.readText);
-	if (blocked) {
-		deps.log(command("error", blocked));
+	const fail = async (message) => {
+		deps.log(command("error", message));
 		await report({
 			code: 2,
-			error: blocked
+			error: message
 		});
 		return 1;
-	}
+	};
+	if (typeof inputs === "string") return fail(inputs);
+	const blocked = await preflight(env, deps.readText);
+	if (blocked) return fail(blocked);
 	try {
 		deps.chdir(inputs.workingDirectory);
 	} catch (error) {
-		deps.log(command("error", `\`working-directory\` ${inputs.workingDirectory}: ${error.message}`));
-		return 1;
+		return fail(`\`working-directory\` ${inputs.workingDirectory}: ${error.message}`);
 	}
-	const outcome = await uploadCommand(inputs.path, uploadValues(inputs), {
+	let path = inputs.path;
+	if (capture) try {
+		path = await capture();
+	} catch (error) {
+		return fail(error.message);
+	}
+	const outcome = await uploadCommand(path, uploadValues(inputs), {
 		...deps,
 		out: deps.log,
 		err: (line) => deps.log(annotate(line))
@@ -10372,17 +10399,21 @@ async function runAction(deps) {
 	if (outcome.code === 1) deps.log(command("error", failureMessage(outcome)));
 	return outcome.code === 0 ? 0 : 1;
 }
-// src/main.ts
+// src/runtime.ts
 const exec = promisify(execFile);
-process.exitCode = await runAction({
-	env: process.env,
-	fetch,
-	sdk: sdkHeaders("@visualtests/action", "0.0.0-build.f9703b4bb053676c0368bca44e9ef5c08df9e2ba", ` (node ${process.versions.node}; ${process.platform})`),
-	run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
-	readText: (path) => readFile(path, "utf8"),
-	log: (line) => console.log(line),
-	appendFile: (path, text) => appendFile(path, text, "utf8"),
-	chdir: (dir) => process.chdir(dir),
-	delimiter: () => `visualtests_${crypto.randomUUID()}`
-});
+function actionDeps() {
+	return {
+		env: process.env,
+		fetch,
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.e1ccb240595e0cd0787e5d8ccf7c15716d9b5267", ` (node ${process.versions.node}; ${process.platform})`),
+		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
+		readText: (path) => readFile(path, "utf8"),
+		log: (line) => console.log(line),
+		appendFile: (path, text) => appendFile(path, text, "utf8"),
+		chdir: (dir) => process.chdir(dir),
+		delimiter: () => `visualtests_${crypto.randomUUID()}`
+	};
+}
+// src/main.ts
+process.exitCode = await runAction(actionDeps());
 export {};
