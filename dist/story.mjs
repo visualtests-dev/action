@@ -6,14 +6,6 @@ import { createReadStream } from "node:fs";
 import { arrayBuffer } from "node:stream/consumers";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
-// ../../packages/shared/src/api/endpoint.ts
-/** The path with its parameters filled in, each URI-encoded. */
-function endpointPath(endpoint, params = {}) {
-	return endpoint.path.replace(/\{(\w+)\}/g, (_, name) => {
-		if (!(name in params)) throw new Error(`${endpoint.id}: missing path parameter "${name}"`);
-		return encodeURIComponent(String(params[name]));
-	});
-}
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -5830,6 +5822,50 @@ function superRefine(fn, params) {
 function number(params) {
 	return /* @__PURE__ */ _coercedNumber(ZodNumber, params);
 }
+const AiFindingSchema = strictObject({
+	verdict: _enum([
+		"aligned",
+		"misaligned",
+		"mixed",
+		"insufficient_context"
+	]),
+	evidence: string().trim().min(1).max(400)
+});
+const AiAnalysisStateSchema = object({ status: _enum([
+	"pending",
+	"unavailable",
+	"stale"
+]) });
+const AiVerdictSchema = object({
+	status: literal("analyzed"),
+	verdict: AiFindingSchema.shape.verdict
+});
+discriminatedUnion("status", [AiAnalysisStateSchema, AiVerdictSchema]);
+const AiAnalysisSchema = discriminatedUnion("status", [AiAnalysisStateSchema, AiVerdictSchema.extend({ evidence: AiFindingSchema.shape.evidence })]);
+const AiCoverageSchema = object({
+	eligible: number$1().int().nonnegative(),
+	analyzed: number$1().int().nonnegative(),
+	flagged: number$1().int().nonnegative(),
+	processing: boolean().optional(),
+	pending: number$1().int().nonnegative()
+});
+const AiSettingsUpdateSchema = strictObject({
+	enabled: boolean(),
+	suites: array(string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)).max(250),
+	revision: number$1().int().nonnegative()
+});
+const AiSettingsSchema = object({
+	...AiSettingsUpdateSchema.shape,
+	available: boolean()
+});
+// ../../packages/shared/src/api/endpoint.ts
+/** The path with its parameters filled in, each URI-encoded. */
+function endpointPath(endpoint, params = {}) {
+	return endpoint.path.replace(/\{(\w+)\}/g, (_, name) => {
+		if (!(name in params)) throw new Error(`${endpoint.id}: missing path parameter "${name}"`);
+		return encodeURIComponent(String(params[name]));
+	});
+}
 const AutoTopUpAmount = number$1().int().min(2500).max(99999999);
 const AutoTopUpSetupSchema = object({
 	amount: AutoTopUpAmount,
@@ -6566,6 +6602,11 @@ function referenceExplanation(suite, reason) {
 const SdkClientSchema = string().max(128).regex(/^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*@[0-9A-Za-z][0-9A-Za-z.+-]*$/);
 /** A build as the API returns it. */
 const BuildSchema = object({
+	ai_findings: array(object({
+		name: ScreenshotNameSchema,
+		result: AiAnalysisSchema
+	})).optional(),
+	ai_coverage: AiCoverageSchema.optional(),
 	id: string(),
 	number: number$1().int().positive(),
 	suite: string(),
@@ -6649,6 +6690,7 @@ const ImageViewSchema = object({
 });
 /** One results entry as the review UI sees it. */
 const ScreenshotViewSchema = DecisionViewSchema.extend({
+	ai_analysis: AiAnalysisSchema.optional(),
 	...captureFields,
 	status: _enum(ENTRY_STATUSES),
 	head: ImageViewSchema.nullable(),
@@ -6689,6 +6731,7 @@ const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
 const BuildSummarySchema = object({
 	build: BuildSchema,
 	entries: array(ScreenshotViewSchema.pick({
+		ai_analysis: true,
 		name: true,
 		status: true,
 		decision: true,
@@ -6742,6 +6785,10 @@ const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
 	total: true
 }).extend({
 	decision_snapshot: string().min(1),
+	analysis: array(object({
+		name: ScreenshotNameSchema,
+		result: AiAnalysisSchema
+	})).optional(),
 	decisions: array(DecisionViewSchema)
 });
 const ReviewCatalogPageSchema = ReviewDecisionPageSchema.extend({ entries: array(ReviewCatalogEntrySchema) });
@@ -6815,6 +6862,7 @@ const BaselineViewSchema = object({
 * it completes. Billing will read the same counters.
 */
 const UsageTotalsSchema = object({
+	ai_analyzed: number$1().int().nonnegative().optional(),
 	builds: number$1().int().nonnegative(),
 	screenshots: number$1().int().nonnegative(),
 	changes: number$1().int().nonnegative()
@@ -7805,6 +7853,25 @@ const repositoryAgentReviewsPut = {
 	status: [200],
 	errors: ["all_suites_confirmation_required", "session_changed"]
 };
+const repositoryAiSettingsGet = {
+	id: "repository.aiSettings.get",
+	method: "GET",
+	path: "/v1/settings/ai-analysis",
+	summary: "Read the repository’s AI analysis preview settings.",
+	access: "review",
+	permission: configureSuites,
+	response: AiSettingsSchema,
+	status: [200],
+	errors: []
+};
+const repositoryAiSettingsPut = {
+	...repositoryAiSettingsGet,
+	id: "repository.aiSettings.put",
+	method: "PUT",
+	summary: "Opt this repository and its selected suites into the AI analysis preview.",
+	body: AiSettingsUpdateSchema,
+	errors: ["stale_ai_settings"]
+};
 const repositoryCheckSettingsGet = {
 	id: "repository.checkSettings.get",
 	method: "GET",
@@ -8509,7 +8576,7 @@ const endpoints = {
 		access: "public",
 		response: LogoutResultSchema,
 		status: [200],
-		errors: ["cross_origin"]
+		errors: ["cross_origin", "session_changed"]
 	},
 	"me.get": {
 		id: "me.get",
@@ -8622,6 +8689,8 @@ const endpoints = {
 	"repos.suites.list": inRepository(suitesList, "repos.suites.list"),
 	"suites.agentReviews.put": repositoryAgentReviewsPut,
 	"repos.suites.agentReviews.put": inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"),
+	"repos.repository.aiSettings.get": inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"),
+	"repos.repository.aiSettings.put": inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"),
 	"repository.checkSettings.get": repositoryCheckSettingsGet,
 	"repos.repository.checkSettings.get": inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"),
 	"repository.checkSettings.put": repositoryCheckSettingsPut,
@@ -10248,7 +10317,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.5969846f96251db592c0110eea52312ba088a0ab", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.3b43b19b4be9a2b96a5b522a23749f5b3394e4f0", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

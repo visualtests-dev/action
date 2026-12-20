@@ -5903,6 +5903,42 @@ function superRefine(fn, params) {
 function number(params) {
 	return /* @__PURE__ */ _coercedNumber(ZodNumber, params);
 }
+const AiFindingSchema = strictObject({
+	verdict: _enum([
+		"aligned",
+		"misaligned",
+		"mixed",
+		"insufficient_context"
+	]),
+	evidence: string().trim().min(1).max(400)
+});
+const AiAnalysisStateSchema = object({ status: _enum([
+	"pending",
+	"unavailable",
+	"stale"
+]) });
+const AiVerdictSchema = object({
+	status: literal("analyzed"),
+	verdict: AiFindingSchema.shape.verdict
+});
+discriminatedUnion("status", [AiAnalysisStateSchema, AiVerdictSchema]);
+const AiAnalysisSchema = discriminatedUnion("status", [AiAnalysisStateSchema, AiVerdictSchema.extend({ evidence: AiFindingSchema.shape.evidence })]);
+const AiCoverageSchema = object({
+	eligible: number$1().int().nonnegative(),
+	analyzed: number$1().int().nonnegative(),
+	flagged: number$1().int().nonnegative(),
+	processing: boolean().optional(),
+	pending: number$1().int().nonnegative()
+});
+const AiSettingsUpdateSchema = strictObject({
+	enabled: boolean(),
+	suites: array(string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)).max(250),
+	revision: number$1().int().nonnegative()
+});
+const AiSettingsSchema = object({
+	...AiSettingsUpdateSchema.shape,
+	available: boolean()
+});
 const AutoTopUpAmount = number$1().int().min(2500).max(99999999);
 const AutoTopUpSetupSchema = object({
 	amount: AutoTopUpAmount,
@@ -6641,6 +6677,11 @@ const ReferenceReasonSchema = discriminatedUnion("code", [
 const SdkClientSchema = string().max(128).regex(/^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*@[0-9A-Za-z][0-9A-Za-z.+-]*$/);
 /** A build as the API returns it. */
 const BuildSchema = object({
+	ai_findings: array(object({
+		name: ScreenshotNameSchema,
+		result: AiAnalysisSchema
+	})).optional(),
+	ai_coverage: AiCoverageSchema.optional(),
 	id: string(),
 	number: number$1().int().positive(),
 	suite: string(),
@@ -6704,6 +6745,7 @@ const ImageViewSchema = object({
 });
 /** One results entry as the review UI sees it. */
 const ScreenshotViewSchema = DecisionViewSchema.extend({
+	ai_analysis: AiAnalysisSchema.optional(),
 	...captureFields,
 	status: _enum(ENTRY_STATUSES),
 	head: ImageViewSchema.nullable(),
@@ -6743,6 +6785,7 @@ const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
 object({
 	build: BuildSchema,
 	entries: array(ScreenshotViewSchema.pick({
+		ai_analysis: true,
 		name: true,
 		status: true,
 		decision: true,
@@ -6795,6 +6838,10 @@ ScreenshotPageSchema.pick({
 	total: true
 }).extend({
 	decision_snapshot: string().min(1),
+	analysis: array(object({
+		name: ScreenshotNameSchema,
+		result: AiAnalysisSchema
+	})).optional(),
 	decisions: array(DecisionViewSchema)
 }).extend({ entries: array(ReviewCatalogEntrySchema) });
 const ReviewResultSchema = object({
@@ -6867,6 +6914,7 @@ const BaselineViewSchema = object({
 * it completes. Billing will read the same counters.
 */
 const UsageTotalsSchema = object({
+	ai_analyzed: number$1().int().nonnegative().optional(),
 	builds: number$1().int().nonnegative(),
 	screenshots: number$1().int().nonnegative(),
 	changes: number$1().int().nonnegative()
@@ -7842,6 +7890,25 @@ const repositoryAgentReviewsPut = {
 	status: [200],
 	errors: ["all_suites_confirmation_required", "session_changed"]
 };
+const repositoryAiSettingsGet = {
+	id: "repository.aiSettings.get",
+	method: "GET",
+	path: "/v1/settings/ai-analysis",
+	summary: "Read the repository’s AI analysis preview settings.",
+	access: "review",
+	permission: configureSuites,
+	response: AiSettingsSchema,
+	status: [200],
+	errors: []
+};
+const repositoryAiSettingsPut = {
+	...repositoryAiSettingsGet,
+	id: "repository.aiSettings.put",
+	method: "PUT",
+	summary: "Opt this repository and its selected suites into the AI analysis preview.",
+	body: AiSettingsUpdateSchema,
+	errors: ["stale_ai_settings"]
+};
 const repositoryCheckSettingsGet = {
 	id: "repository.checkSettings.get",
 	method: "GET",
@@ -7960,7 +8027,7 @@ const annotationUpdate = {
 		"annotation_conflict"
 	]
 };
-({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), inRepository(sessionGet, "repos.session.get"), inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
+({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), inRepository(sessionGet, "repos.session.get"), inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
 repositoryAgentReviewsPut.body, repositoryCheckSettingsPut.body, suitesSettingsPut.body;
 // ../../packages/shared/src/capture-report.ts
 /** The same observations and replay identity in the local report and the repository's MCP response. */
