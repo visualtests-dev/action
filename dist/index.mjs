@@ -7332,6 +7332,14 @@ const PermissionSchema = _enum([
 	"installations:link",
 	"github:replay"
 ]);
+// ../../packages/shared/src/api/endpoints.ts
+const SignInTestOrganizationsSchema = object({
+	attempt: string(),
+	organizations: array(object({
+		id: string(),
+		name: string()
+	}))
+});
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
 	description: "The build's id, `b_` and 32 hex digits.",
@@ -8567,6 +8575,22 @@ const endpoints = {
 			"images_missing",
 			"pr_mismatch",
 			"ref_mismatch"
+		]
+	},
+	"auth.signInTestOrganizations": {
+		id: "auth.signInTestOrganizations",
+		method: "GET",
+		path: "/v1/auth/login-test/organization",
+		summary: "List organizations offered for the current test sign-in attempt.",
+		access: "public",
+		query: { attempt: queryString("The attempt named in the browser's organization picker URL.") },
+		response: SignInTestOrganizationsSchema,
+		status: [200],
+		errors: [
+			"login_expired",
+			"not_found",
+			"sign_in_unavailable",
+			"cross_origin"
 		]
 	},
 	"auth.logout": {
@@ -10484,7 +10508,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b6794e302db92de6e78c993f6b2bcb7c8040e542", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.c13b8968971c13bc67f08452010c3f89e2856ce7", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
