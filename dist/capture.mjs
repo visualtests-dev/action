@@ -6527,7 +6527,7 @@ const ResultEntrySchema = object({
 	region_detail: LocationSchema.optional(),
 	/** Absent for legacy results, null for unavailable geometry, zero for a known empty list. */
 	region_count: number$1().int().nonnegative().nullable().optional(),
-	/** The head's 400 px wide thumbnail. */
+	/** The stored preview of the head, with its actual encoded dimensions. */
 	thumb: LocationSchema.optional(),
 	/** Equal for identical changes on different screenshots (`fp1_…`); see diff-core's NOTES.md. */
 	fingerprint: string().optional(),
@@ -6761,7 +6761,13 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	/** URLs for the change mask and the head's thumbnail. */
 	mask_url: string().optional(),
 	region_count: ResultEntrySchema.shape.region_count,
+	/** A full-page preview. Older clients fall back to the head for cropped previews. */
 	thumb_url: string().optional(),
+	/** A top crop, with the number of rows covered in the original screenshot. */
+	thumb_crop: object({
+		url: string(),
+		source_height: number$1().int().positive()
+	}).optional(),
 	fingerprint: string().optional(),
 	changed_pixels: number$1().int().nonnegative().optional(),
 	changed_ratio: number$1().min(0).max(1).optional(),
@@ -6777,7 +6783,8 @@ object({
 		mask_url: true,
 		region_count: true,
 		regions: true,
-		thumb_url: true
+		thumb_url: true,
+		thumb_crop: true
 	})).min(1).max(32),
 	urls_expire_at: number$1().int().positive()
 }).pick({ entries: true });
