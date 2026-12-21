@@ -30,4 +30,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec storybook build
-      - uses: visualtests-dev/action/storybook@13577bd73d4c3146e9aa356f4909df941f19dc96
+      - uses: visualtests-dev/action/storybook@f71473a6fc03c4e62a681c2eca08341164b7d7c2
