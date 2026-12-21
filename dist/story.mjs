@@ -6720,6 +6720,8 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	error: string().optional()
 });
 const ImageRenewalRequestSchema = object({ names: array(ScreenshotNameSchema).min(1).max(32) });
+/** Match pending image hints only when the account lookup did not rotate the session. */
+const ImageLinksRequestSchema = ImageRenewalRequestSchema.extend({ preload: literal(true).optional() });
 const ImageRenewalSchema = object({
 	entries: array(ScreenshotViewSchema.pick({
 		name: true,
@@ -6786,6 +6788,8 @@ const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
 });
 /** Sparse decisions on a page of immutable renders. An absent name is undecided. */
 const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
+	/** The serving API supports authenticated download paths for catalog images. */
+	image_access: true,
 	build: true,
 	ready: true,
 	next_cursor: true,
@@ -8363,6 +8367,16 @@ const endpoints = {
 	"builds.tests": buildsTests,
 	"builds.screenshots": buildsScreenshots,
 	"builds.image": buildsImage,
+	"images.preload": {
+		...buildsImage,
+		id: "images.preload",
+		path: "/v1/preload/{org}/{repo}/builds/{id}/images/{sha256}",
+		summary: "Read a published PNG without refreshing or clearing the browser session.",
+		params: {
+			...repositoryParams,
+			...buildsImage.params
+		}
+	},
 	"builds.review": buildsReview,
 	"session.get": sessionGet,
 	"pulls.list": pullsList,
@@ -8419,7 +8433,7 @@ const endpoints = {
 			...repositoryParams,
 			id: buildId
 		},
-		body: ImageRenewalRequestSchema,
+		body: ImageLinksRequestSchema,
 		response: ImageLinksSchema,
 		status: [200],
 		errors: ["results_not_ready", "screenshot_not_found"]
@@ -10348,7 +10362,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b45c1d7c979f3cf8e007d3695e4eb458e36e97e7", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.3b90e6d1149d5b13a783b1ccc73d937f1310cca0", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

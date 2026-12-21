@@ -6774,7 +6774,7 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	size_changed: boolean().optional(),
 	error: string().optional()
 });
-object({ names: array(ScreenshotNameSchema).min(1).max(32) });
+object({ names: array(ScreenshotNameSchema).min(1).max(32) }).extend({ preload: literal(true).optional() });
 object({
 	entries: array(ScreenshotViewSchema.pick({
 		name: true,
@@ -6839,6 +6839,8 @@ const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
 	capture_environment: CaptureEvidenceSchema.shape.environment
 });
 ScreenshotPageSchema.pick({
+	/** The serving API supports authenticated download paths for catalog images. */
+	image_access: true,
 	build: true,
 	ready: true,
 	next_cursor: true,
@@ -8041,7 +8043,10 @@ const annotationUpdate = {
 		"annotation_conflict"
 	]
 };
-({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), inRepository(sessionGet, "repos.session.get"), inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, queryString("The attempt named in the browser's organization picker URL."), LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
+({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], { ...buildsImage }, {
+	...repositoryParams,
+	...buildsImage.params
+}, inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), inRepository(sessionGet, "repos.session.get"), inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, queryString("The attempt named in the browser's organization picker URL."), LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
 repositoryAgentReviewsPut.body, repositoryCheckSettingsPut.body, suitesSettingsPut.body;
 // ../../packages/shared/src/capture-report.ts
 /** The same observations and replay identity in the local report and the repository's MCP response. */
