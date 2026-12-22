@@ -6684,6 +6684,8 @@ const ImageViewSchema = object({
 });
 /** One results entry as the review UI sees it. */
 const ScreenshotViewSchema = DecisionViewSchema.extend({
+	/** Display label only when the capture identifies its tool. The uploader can be a different client. */
+	capture_tool: string().min(1).max(64).optional(),
 	ai_analysis: AiAnalysisSchema.optional(),
 	...captureFields,
 	status: _enum(ENTRY_STATUSES),
@@ -6766,6 +6768,7 @@ const ScreenshotPageSchema = object({
 });
 /** Only immutable fields used to group, navigate and compare. No access tokens or private locations. */
 const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
+	capture_tool: true,
 	name: true,
 	status: true,
 	meta: true,
@@ -10535,7 +10538,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1816c506131a11bcd2c63815dce6f7cd7cabe71e", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.f781e25d3a64c71c7f4c3a8bca2e314c842f1efb", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
