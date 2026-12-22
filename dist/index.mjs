@@ -7347,6 +7347,7 @@ const SignInOrganizationsSchema = object({
 		name: string()
 	}))
 });
+const SignInOptionsSchema = object({ github_direct_fallback: boolean() });
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
 	description: "The build's id, `b_` and 32 hex digits.",
@@ -8609,6 +8610,16 @@ const endpoints = {
 			"ref_mismatch"
 		]
 	},
+	"auth.signInOptions": {
+		id: "auth.signInOptions",
+		method: "GET",
+		path: "/v1/auth/login/options",
+		access: "public",
+		summary: "Check whether native GitHub sign-in is offered alongside the default sign-in methods.",
+		response: SignInOptionsSchema,
+		status: [200],
+		errors: []
+	},
 	"auth.signInOrganizations": signInOrganizations,
 	"auth.signInTestOrganizations": {
 		...signInOrganizations,
@@ -8708,6 +8719,7 @@ const endpoints = {
 			"installation_not_yours",
 			"installation_inactive",
 			"installation_linked",
+			"workos_signup_pending",
 			"github_unavailable",
 			"auth_unavailable",
 			"intake_paused",
@@ -10538,7 +10550,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.f781e25d3a64c71c7f4c3a8bca2e314c842f1efb", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.2030f5eb015b715e40dc8406924c703b1fbda7b7", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

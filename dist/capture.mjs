@@ -7410,6 +7410,7 @@ const SignInOrganizationsSchema = object({
 		name: string()
 	}))
 });
+object({ github_direct_fallback: boolean() });
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
 	description: "The build's id, `b_` and 32 hex digits.",
