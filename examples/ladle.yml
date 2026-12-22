@@ -30,4 +30,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec ladle build
-      - uses: visualtests-dev/action/ladle@f71473a6fc03c4e62a681c2eca08341164b7d7c2
+      - uses: visualtests-dev/action/ladle@b92c5c5edcaca1a0bc134d3efac0e9c490ba06a7
