@@ -10534,7 +10534,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.6079fccf71a96b4c8d69a32aed9ef04cf2fde511", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.82c9fc8e9d4281fe5f023b8742cff4ec4cd548b8", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
