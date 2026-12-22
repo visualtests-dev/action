@@ -7337,7 +7337,7 @@ const PermissionSchema = _enum([
 	"github:replay"
 ]);
 // ../../packages/shared/src/api/endpoints.ts
-const SignInTestOrganizationsSchema = object({
+const SignInOrganizationsSchema = object({
 	attempt: string(),
 	organizations: array(object({
 		id: string(),
@@ -8264,6 +8264,21 @@ const annotationUpdate = {
 		"annotation_conflict"
 	]
 };
+const signInOrganizations = {
+	id: "auth.signInOrganizations",
+	method: "GET",
+	path: "/v1/auth/login/organization",
+	summary: "List organizations offered for the current sign-in attempt.",
+	access: "public",
+	query: { attempt: queryString("The attempt named in the browser's organization picker URL.") },
+	response: SignInOrganizationsSchema,
+	status: [200],
+	errors: [
+		"login_expired",
+		"sign_in_unavailable",
+		"cross_origin"
+	]
+};
 const endpoints = {
 	"repos.builds.summary": {
 		id: "repos.builds.summary",
@@ -8591,15 +8606,12 @@ const endpoints = {
 			"ref_mismatch"
 		]
 	},
+	"auth.signInOrganizations": signInOrganizations,
 	"auth.signInTestOrganizations": {
+		...signInOrganizations,
 		id: "auth.signInTestOrganizations",
-		method: "GET",
 		path: "/v1/auth/login-test/organization",
-		summary: "List organizations offered for the current test sign-in attempt.",
-		access: "public",
-		query: { attempt: queryString("The attempt named in the browser's organization picker URL.") },
-		response: SignInTestOrganizationsSchema,
-		status: [200],
+		summary: "List organizations for a sign-in started on the former test page.",
 		errors: [
 			"login_expired",
 			"not_found",
@@ -10522,7 +10534,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.3b90e6d1149d5b13a783b1ccc73d937f1310cca0", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.6079fccf71a96b4c8d69a32aed9ef04cf2fde511", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
