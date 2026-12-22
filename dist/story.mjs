@@ -8691,7 +8691,8 @@ const endpoints = {
 			"github_identity_required",
 			"installation_not_found",
 			"installation_not_yours",
-			"github_unavailable"
+			"github_unavailable",
+			"session_changed"
 		]
 	},
 	"github.installations.link": {
@@ -10374,7 +10375,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.676f57f27c5689332c574482e9c13ebe0b85af7b", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.0162a1406d01ca66a9d750d51aa8ba9006163855", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
