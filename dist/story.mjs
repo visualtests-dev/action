@@ -9081,7 +9081,7 @@ const ScreenshotSidecarSchema = SidecarEntrySchema.extend({
 });
 // ../../packages/client/package.json
 var name = "@visualtests/client";
-var version = "0.1.1";
+var version = "0.2.0";
 // ../../packages/client/src/deadline.ts
 /** Bound the caller even when a custom fetch, credential source or sleep ignores cancellation.
 * Check the clock as well as the timer: a buffered response can resume before the timer runs. */
@@ -10403,7 +10403,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.cf2686781c19907dba8798d07dd0e8b371e43be4", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b17660098308c6990e59e21dd270f6c965801f80", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
