@@ -6536,12 +6536,13 @@ const ReviewRequestSchema = object({
 	if: { required: ["if_review_revision"] },
 	else: { properties: { decisions: { minItems: 1 } } }
 });
-/** A browser edit belongs to the account, revision and decisions that produced it. */
-const SessionReviewRequestSchema = ReviewRequestSchema.safeExtend({
-	if_reviewer: ReviewerSubjectSchema,
+/** Both pins are required on routes that protect the entire observed decision. */
+const SnapshotReviewRequestSchema = ReviewRequestSchema.safeExtend({
 	if_review_revision: ReviewRequestSchema.shape.if_review_revision.unwrap(),
 	if_decision_snapshot: string().min(1).max(200)
 });
+/** A browser edit also belongs to the signed-in account that produced it. */
+const SessionReviewRequestSchema = SnapshotReviewRequestSchema.safeExtend({ if_reviewer: ReviewerSubjectSchema });
 /**
 * A re-run build's link to the previous attempt (`rerun_of` at create). Shards that don't register
 * by `settles_at` are filled from `build_id` (`inherited_shards`): their screenshots as that build
@@ -8395,6 +8396,14 @@ const endpoints = {
 		}
 	},
 	"builds.review": buildsReview,
+	"builds.review-if-current": {
+		...buildsReview,
+		id: "builds.review-if-current",
+		path: "/v1/builds/{id}/review-if-current",
+		summary: "Save decisions only if both the review revision and the decision snapshot from the screenshot page still match. Use both values returned by the write for the next batch.",
+		body: SnapshotReviewRequestSchema,
+		response: SessionReviewResultSchema
+	},
 	"session.get": sessionGet,
 	"pulls.list": pullsList,
 	"pulls.search": pullsSearch,
@@ -10554,7 +10563,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.25d30fba5a24b7417d9971fdecec5ca514a52c6a", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.cf2686781c19907dba8798d07dd0e8b371e43be4", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
