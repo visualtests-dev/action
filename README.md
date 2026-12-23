@@ -353,6 +353,42 @@ If you were given access to the visualtests staging environment, point the actio
 | `removed`      | How many are gone.                                                                                                                                                                                     |
 | `unchanged`    | How many are unchanged.                                                                                                                                                                                |
 
+## Fork pull request previews
+
+A Visualtests owner or admin can enable **Allow fork PR uploads** in the public
+repository’s **Settings**. The Visualtests GitHub App needs **Actions: Read-only** on the
+installation. In the GitHub repository’s **Settings → Actions →
+General**, choose **Require approval for all external contributors** if a maintainer must
+approve each external contributor workflow. Use GitHub-hosted runners.
+
+In the starter workflow above, keep `if: github.actor != 'dependabot[bot]'` on the job
+and move the repository check to the regular upload step. After capture, use these two steps.
+The fork action skips pushes and same-repository pull requests.
+
+```yaml
+- uses: visualtests-dev/action@<commit-sha>
+  if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+  with:
+    suite: pages
+    require-sidecars: true
+- uses: visualtests-dev/action/fork-preview@<commit-sha>
+  with:
+    suite: pages
+    require-sidecars: true
+```
+
+The action creates a small GitHub artifact for authentication and sends screenshots directly to
+Visualtests. It needs no workflow secrets or OIDC permission. Keep the regular upload action for
+pushes and same-repository pull requests.
+
+Fork previews accept one unsharded upload per suite per run attempt, with the same screenshot and
+pack limits as regular builds. Screenshots count toward the organization’s screenshot allowance
+or credits. The upstream pull request gets an advisory **fork preview** check and a preview in
+the sticky comment. Comparison counts are public. Fork code controls which screenshots it submits.
+Signed-in reviewers can comment, approve or reject changes on that preview alone.
+If a branch rule requires the regular
+`Visual tests (<suite>)` check, the advisory check cannot satisfy it.
+
 ## Troubleshooting
 
 **"Checking the story capture plan failed".** Build your stories before the Action runs.
@@ -363,17 +399,8 @@ before setting `include` or `exclude`.
 **"This job can't get a GitHub OIDC token".** Add `id-token: write` (and `contents: read`) to the
 job's or the workflow's `permissions:`, as in [Permissions](#permissions).
 
-**"This pull request comes from a fork".** GitHub gives workflows that run for a pull request from
-a fork no OIDC token and no secrets, so they can't upload. The change is checked once it's on a
-branch of your repository. To skip the step only for forks, and still upload on pushes, schedules
-and after failed tests, give it this condition:
-
-```yaml
-if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-```
-
-Runs that Dependabot starts are treated the same way; skip them with
-`if: ${{ !cancelled() && github.actor != 'dependabot[bot]' }}`.
+**"Fork PR previews are off for this repository".** The action skips fork uploads by default.
+To enable them on a public repository, see [Fork pull request previews](#fork-pull-request-previews).
 
 **"This is a shallow clone".** visualtests compares with the nearest recent commit that has a
 build, so it needs some history: check out with `fetch-depth: 201`.
