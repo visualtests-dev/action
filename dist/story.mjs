@@ -8865,7 +8865,11 @@ const endpoints = {
 		access: "public",
 		response: DevResetResultSchema,
 		status: [200],
-		errors: [],
+		errors: [
+			"intake_paused",
+			"management_unavailable",
+			"wrong_object"
+		],
 		dev: true
 	}
 };
@@ -10403,7 +10407,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b17660098308c6990e59e21dd270f6c965801f80", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.46738dccf8f3fa113e56db3461793d6627f56b54", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
