@@ -1,11 +1,12 @@
-import { appendFile, mkdtemp, open as open$1, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, open as open$1, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { createReadStream } from "node:fs";
 import { arrayBuffer } from "node:stream/consumers";
-import { execFile } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { promisify } from "node:util";
+import { createInterface } from "node:readline";
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -6232,6 +6233,10 @@ const ReportableCaptureRerunSchema = CaptureRerunSchema.refine((rerun) => {
 		...rerun.title_path
 	].every((value) => !resourceReference.test(value));
 }, "a replay selector must not contain URLs or signed resource parameters");
+/** Keep each metadata-derived label or diagnostic on one terminal line. JSON keeps the raw value. */
+function displayLine(value) {
+	return value.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
 // ../../packages/shared/src/schemas.ts
 const Sha256Schema = string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
 const CommitShaSchema = string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "must be a full git commit SHA");
@@ -10246,7 +10251,7 @@ async function uploadCommand(dir, values, deps) {
 * token (or secrets) from GitHub, so `id-token: write` would not help there.
 */
 async function noTokenAdvice(deps) {
-	if (await fromFork(deps.env, deps.readText)) return "no token: for a fork pull request, enable fork PR uploads in the upstream repository’s Visualtests settings and use visualtests-dev/action/fork-preview";
+	if (await fromFork(deps.env, deps.readText)) return "no token: for a fork pull request, enable fork PR uploads in the upstream repository’s Visualtests settings and use visualtests-dev/action/upload";
 	return "no token: in GitHub Actions, give the job `permissions: id-token: write`; elsewhere, set --token or VISUALTESTS_TOKEN";
 }
 /** `upload`'s numbers and nonce, checked before anything is sent; a string says what's wrong. */
@@ -10400,6 +10405,7 @@ async function forkContext(inputs, deps) {
 async function prepareForkProof(inputs, deps) {
 	const { env, readText } = deps;
 	if (env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_ACTOR === "dependabot[bot]" || !await fromFork(env, readText)) return null;
+	if (inputs.shard) throw new Error("Fork previews need one unsharded upload per suite. Run the full suite in one job on fork PRs.");
 	const context = await forkContext(inputs, deps);
 	const secret = toHex(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(32)));
 	return {
@@ -10456,7 +10462,7 @@ async function authorizeForkPreview(inputs, deps, proof) {
 		deps.log(`::add-mask::${token}`);
 		return { token };
 	} catch (error) {
-		if (error instanceof ApiError && error.code === "fork_previews_off") return { skip: "Visualtests skipped the upload because fork PR previews are off for this repository." };
+		if (error instanceof ApiError && error.code === "fork_previews_off") return { skip: "Fork preview skipped. Enable Allow fork PR uploads in the upstream repository’s Visualtests settings." };
 		if (!(error instanceof ApiError) || error.code !== "fork_proof_pending" || retryAfter > 4e3) throw error;
 		await deps.sleep(retryAfter);
 		retryAfter *= 2;
@@ -10657,7 +10663,7 @@ permissions:
   id-token: write
 
 Setting \`permissions:\` replaces the defaults, so keep \`contents: read\` for actions/checkout.`;
-const FORK = `This job is running on a fork pull request without upload credentials. Use the visualtests-dev/action/fork-preview action and enable fork PR uploads in the upstream repository's Visualtests settings.`;
+const FORK = `This job is running on a fork pull request without upload credentials. Use the visualtests-dev/action/upload action and enable fork PR uploads in the upstream repository's Visualtests settings.`;
 const DEPENDABOT = `This run was started by Dependabot, whose runs GitHub treats like a fork's pull request: no OIDC token and no secrets, so it can't upload to visualtests. To skip the upload for Dependabot only, use this as the step's condition:
 
 if: \${{ !cancelled() && github.actor != 'dependabot[bot]' }}`;
@@ -10717,7 +10723,9 @@ async function runAction(deps, capture, proof) {
 		...uploadValues(inputs),
 		...fork && {
 			subset: true,
-			"fail-on-changes": false
+			"fail-on-changes": false,
+			"allow-removals": false,
+			nonce: void 0
 		}
 	}, {
 		...deps,
@@ -10736,7 +10744,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.a0aa57d4561cb83e4ce03dae82f7bc9b46e06fdc", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.8c30762f358271834fe0246d584834417d1e9faf", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
@@ -10745,34 +10753,155 @@ function actionDeps() {
 		delimiter: () => `visualtests_${crypto.randomUUID()}`
 	};
 }
+// src/story-action.ts
+const builds = {
+	storybook: "storybook-static",
+	ladle: "build"
+};
+function captureArgs(format, env) {
+	const args = [format, resolve(input(env, "build-dir") || builds[format])];
+	for (const [name, flag] of [
+		["viewports", "viewport"],
+		["include", "include"],
+		["exclude", "exclude"]
+	]) for (const value of input(env, name).split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) args.push(`--${flag}=${value}`);
+	const modes = input(env, "modes");
+	if (modes) args.push(`--modes=${modes}`);
+	const fullPage = input(env, "full-page").toLowerCase();
+	if (fullPage === "true") args.push("--full-page");
+	else if (fullPage && fullPage !== "false") throw new Error("full-page must be true or false");
+	return args;
+}
+// src/story-main.ts
+function run(command, args, label, options) {
+	const result = spawnSync(command, args, options);
+	if (result.error) throw result.error;
+	if (result.status !== 0) throw new Error(`${label} failed (${result.signal ?? result.status})`);
+}
+async function runCapture(bin, args, label, env, stdout) {
+	const child = spawn(process.execPath, [bin, ...args], {
+		env,
+		stdio: [
+			"ignore",
+			stdout,
+			"pipe"
+		]
+	});
+	let reason;
+	createInterface({ input: child.stderr }).on("line", (line) => {
+		const text = displayLine(line.trim());
+		if (!text) return;
+		console.error(`visualtests: ${text}`);
+		if (reason === void 0 && !text.startsWith("skipped ")) reason = text.replace(/^failed /, "");
+	});
+	const outcome = await new Promise((resolve, reject) => {
+		child.once("error", reject);
+		child.once("close", (status, signal) => resolve({
+			status,
+			signal
+		}));
+	});
+	if (outcome.status !== 0) throw new Error(`${label} failed${reason ? `: ${reason}` : ` (${outcome.signal ?? outcome.status})`}`);
+}
+async function capture(args, work, output) {
+	const installDeps = input(process.env, "install-deps").toLowerCase() || String(process.platform === "linux");
+	if (installDeps !== "true" && installDeps !== "false") throw new Error("install-deps must be true or false");
+	const bin = join(work, "capture.mjs");
+	await copyFile(new URL("./capture.mjs", import.meta.url), bin);
+	const env = { ...process.env };
+	delete env.FORK_JOB_TOKEN;
+	delete env.FORK_PROOF_FILE;
+	delete env.VISUALTESTS_TOKEN;
+	delete env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+	delete env.ACTIONS_ID_TOKEN_REQUEST_URL;
+	const options = {
+		env,
+		stdio: "inherit"
+	};
+	await runCapture(bin, [...args, "--list"], "Checking the story capture plan", env, "ignore");
+	const install = [
+		"install",
+		`playwright@1.66.0`,
+		"--ignore-scripts",
+		"--no-audit",
+		"--no-fund",
+		"--no-package-lock"
+	];
+	const [npm, ...npmArgs] = process.platform === "win32" ? [
+		"cmd.exe",
+		"/d",
+		"/c",
+		"npm.cmd",
+		...install
+	] : ["npm", ...install];
+	run(npm, npmArgs, "Installing the pinned Playwright package", {
+		...options,
+		cwd: work
+	});
+	const withDeps = installDeps === "true" ? ["--with-deps"] : [];
+	run(process.execPath, [
+		bin,
+		"install",
+		...withDeps
+	], "Installing Chromium", options);
+	await runCapture(bin, [
+		...args,
+		"--out",
+		output
+	], "Capturing the story suite", env, "inherit");
+}
 // src/fork-main.ts
 const deps = actionDeps();
 const { env } = deps;
-if (process.argv[2] === "prepare") try {
-	const inputs = readInputs(env);
-	if (typeof inputs === "string") throw new Error(inputs);
-	const proof = await prepareForkProof(inputs, deps);
-	if (proof) {
-		const root = await mkdtemp(join(tmpdir(), "visualtests-proof-"));
-		const marker = join(root, "marker");
-		const secret = join(root, "secret");
-		await writeFile(marker, "Visualtests fork preview authorization\n");
-		await writeFile(secret, proof.secret, { mode: 384 });
-		await deps.appendFile(env.GITHUB_OUTPUT, `name=${proof.name}\nmarker=${marker}\nsecret=${secret}\n`);
-	}
-} catch (error) {
-	deps.log(command("error", error.message));
-	process.exitCode = 1;
-}
-else process.exitCode = await runAction(deps, void 0, async () => {
-	const path = env.FORK_PROOF_FILE;
+if (process.argv[2] === "prepare") {
+	let root;
 	try {
-		return {
-			proof: await readFile(path, "utf8"),
-			artifact: Number(env.FORK_PROOF_ARTIFACT)
-		};
-	} finally {
-		await rm(path, { force: true });
+		const inputs = readInputs(env);
+		if (typeof inputs === "string") throw new Error(inputs);
+		const proof = await prepareForkProof(inputs, deps);
+		if (proof) {
+			root = await mkdtemp(join(env.RUNNER_TEMP || tmpdir(), "visualtests-proof-"));
+			const format = process.argv[3];
+			const screenshots = join(root, "screenshots");
+			if (format === "storybook" || format === "ladle") {
+				try {
+					deps.chdir(inputs.workingDirectory);
+				} catch (error) {
+					throw new Error(`\`working-directory\` ${inputs.workingDirectory}: ${error.message}`);
+				}
+				await capture(captureArgs(format, env), root, screenshots);
+			}
+			const marker = join(root, "marker");
+			const secret = join(root, "secret");
+			await writeFile(marker, "Visualtests fork preview authorization\n");
+			await writeFile(secret, proof.secret, { mode: 384 });
+			await deps.appendFile(env.GITHUB_OUTPUT, `name=${proof.name}\nmarker=${marker}\nsecret=${secret}\nworkspace=${root}\nscreenshots=${screenshots}\n`);
+		}
+	} catch (error) {
+		if (root) await rm(root, {
+			recursive: true,
+			force: true
+		});
+		const message = error.message;
+		deps.log(command("error", message));
+		await deps.appendFile(env.GITHUB_OUTPUT, outputFile(outputsOf({
+			code: 2,
+			error: message
+		}), deps.delimiter()));
+		process.exitCode = 1;
 	}
-});
+} else {
+	const proof = async () => {
+		const path = env.FORK_PROOF_FILE;
+		try {
+			return {
+				proof: await readFile(path, "utf8"),
+				artifact: Number(env.FORK_PROOF_ARTIFACT)
+			};
+		} finally {
+			await rm(path, { force: true });
+		}
+	};
+	process.exitCode = await runAction(deps, void 0, proof);
+}
 export {};

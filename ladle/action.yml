@@ -1,5 +1,5 @@
-name: visualtests Ladle
-description: Capture a built Ladle and review the screenshots in visualtests.
+name: Visualtests — Capture and upload Ladle screenshots
+description: Capture and upload Ladle screenshots from a static build and link to the visual review.
 author: visualtests
 branding:
   icon: eye

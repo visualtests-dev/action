@@ -1,4 +1,4 @@
-name: visualtests
+name: Visualtests — Upload screenshots
 description: Upload screenshots to visualtests, compare them with your baseline, and link to the review.
 author: visualtests
 branding:

@@ -1,75 +1,47 @@
-# visualtests GitHub Action
+# Visualtests GitHub Actions
 
-Uploads your screenshots to [visualtests](https://visualtests.dev), compares them with your
-baseline, and links to the review. On pull requests, the visualtests GitHub App also adds a check and
-a comment that update as the build finishes and reviewers decide.
+Choose one step for each screenshot suite. It uploads the screenshots, waits for the
+comparison and links to the review from the job summary and pull request.
 
-The upload action reads screenshots from your test output. The Ladle and Storybook actions capture
-a static build first. All three use the job's GitHub OIDC token and report change counts and a
-review link.
-
-> **Pin a commit.** Use a full commit SHA from
-> [the `main` branch](https://github.com/visualtests-dev/action/commits/main), as in the examples
-> below (`visualtests-dev/action@<commit-sha>`).
+| What you have               | Action                                                   | What it does                                                         |
+| --------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| Screenshots from your tests | [`upload`](examples/playwright.yml)                      | Reads PNGs from `test-results` or your chosen path and uploads them. |
+| A built Storybook           | [`capture-and-upload-storybook`](examples/storybook.yml) | Captures the selected stories in Chromium and uploads them.          |
+| A built Ladle site          | [`capture-and-upload-ladle`](examples/ladle.yml)         | Captures the selected stories in Chromium and uploads them.          |
 
 ## Quick start
 
-Add the repository to your GitHub App installation, link the installation to your organization in
-Visualtests if needed, and confirm the repository appears there.
+Connect your repository to Visualtests. If you use the
+[Playwright SDK](https://github.com/visualtests-dev/sdk), copy **one** workflow to
+`.github/workflows/visual.yml`:
 
-Capture screenshots in your Playwright tests with
-[`@visualtests/playwright`](https://github.com/visualtests-dev/sdk), then add the action after the
-tests:
+- The [standard workflow](examples/playwright.yml) runs on pushes to `main` and same-repository PRs.
+  It skips forks before starting a runner.
+- The [workflow with fork previews](examples/playwright-with-forks.yml) also runs on fork PRs.
+  [Enable previews](#fork-pull-request-previews) in your public repository first.
+
+Both examples use pnpm with a pinned `packageManager` in `package.json`. Match the Playwright
+container version to your lockfile, change `main` if needed, and set `suite` to the same name
+on your default branch and PRs. Use Playwright’s `webServer` to start the app.
+
+Already taking screenshots? Add this step after your tests, using the full commit SHA
+from the [pinned workflow](examples/playwright.yml). Run it in a job with Bash and Node.js
+22.23.4 or later on `PATH`. If you're switching from an older Action path, keep or add the
+`setup-node` step from the example.
 
 ```yaml
-name: visual
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  schedule:
-    - cron: "0 6 * * 1" # keeps your baseline fresh
-
-permissions:
-  contents: read
-  id-token: write # visualtests uploads with the job's OIDC token
-
-jobs:
-  visual:
-    if: >-
-      github.actor != 'dependabot[bot]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
-    container: mcr.microsoft.com/playwright:v1.66.0-noble
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 201 # finds the reference build among recent commits
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - run: pnpm install --frozen-lockfile
-      # Build your app and prepare any test data here. Use Playwright's webServer to start it.
-      - run: pnpm exec playwright test
-      - uses: visualtests-dev/action@<commit-sha>
-        with:
-          suite: pages
-          require-sidecars: true
+- uses: visualtests-dev/action/upload@<commit-sha>
+  with:
+    suite: pages
+    require-sidecars: true
 ```
 
-The action reads the branch, commit and pull request from the workflow, uploads only images
-visualtests hasn't seen, waits for the comparison, and prints a link to the review. The job summary
-shows the counts and the same link. When the build has no reference, the summary and check run
-explain what the service found when the build started. Check the reported suite and ancestor count
-if you expected an existing baseline.
+Set `path` if your screenshots are outside `test-results`. For plain PNGs, omit
+`require-sidecars`. See [permissions](#permissions) for the job settings.
 
 Land the workflow on your default branch and wait for an **accepted** build for each suite. A pull
 request that runs before this can report every screenshot as added. Once the baseline exists, make
 one visual change on a pull request and check the review link.
-
-The example runs on pushes to `main` and pull requests targeting `main`. If your default branch
-has a different name, update both branch lists. Add any other pull request base branches you use,
-such as `release`, to `pull_request.branches`.
 
 Use the same Action for [Vitest Browser Mode](https://visualtests.dev/docs/#vitest) or a
 [static deployment](https://visualtests.dev/docs/#static-deployments). Wait for capture to
@@ -90,7 +62,9 @@ Copy the [Storybook workflow](examples/storybook.yml) or [Ladle workflow](exampl
 Each builds your stories and runs the matching Action in the same job. The Action checks the
 build and story selection before installing Chromium, then uploads after capture succeeds.
 On the default branch, wait for an accepted build. Make a visible change in a pull request and
-open the review link from the Action's job summary.
+open the review link from the Action's job summary. Both examples skip fork PRs by default.
+To include forks, apply the [job settings for fork previews](#fork-pull-request-previews) to
+the same Storybook or Ladle workflow.
 
 For a project in a subdirectory such as `web/`, set `working-directory: web` on the build step
 and under `with:` on the capture step. If you customized the build output, set `build-dir` relative
@@ -98,7 +72,7 @@ to that project directory.
 
 ```yaml
 - run: pnpm exec storybook build
-- uses: visualtests-dev/action/storybook@<commit-sha>
+- uses: visualtests-dev/action/capture-and-upload-storybook@<commit-sha>
 ```
 
 ### Modes and viewports
@@ -114,7 +88,7 @@ Both actions default to `desktop=1280x800`. To capture desktop and mobile, list 
 
 ```yaml
 - run: pnpm exec ladle build
-- uses: visualtests-dev/action/ladle@<commit-sha>
+- uses: visualtests-dev/action/capture-and-upload-ladle@<commit-sha>
   with:
     viewports: |
       desktop=1280x800
@@ -148,7 +122,7 @@ or [Storybook workflow](https://github.com/visualtests-dev/sdk/blob/main/example
 
 ## Permissions
 
-The job needs:
+For pushes and same-repository PRs, give the job:
 
 ```yaml
 permissions:
@@ -168,7 +142,7 @@ set `subset: true` on the upload step. For example, after checkout and dependenc
 
 ```yaml
 - run: pnpm exec playwright test --grep @checkout
-- uses: visualtests-dev/action@<commit-sha>
+- uses: visualtests-dev/action/upload@<commit-sha>
   if: ${{ !cancelled() }}
   with:
     suite: pages
@@ -199,10 +173,13 @@ jobs:
         with:
           fetch-depth: 201
       - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.4
       - run: pnpm install --frozen-lockfile
       # Build your app and prepare any test data here. Use Playwright's webServer to start it.
       - run: pnpm exec playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-      - uses: visualtests-dev/action@<commit-sha>
+      - uses: visualtests-dev/action/upload@<commit-sha>
         if: ${{ !cancelled() }}
         with:
           suite: pages
@@ -238,7 +215,7 @@ strategy:
 steps:
   # ...
   - run: pnpm exec playwright test --project=${{ matrix.browser }}
-  - uses: visualtests-dev/action@<commit-sha>
+  - uses: visualtests-dev/action/upload@<commit-sha>
     with:
       suite: pages-${{ matrix.browser }}
 ```
@@ -256,7 +233,7 @@ By default the step passes once the build is compared, and the pull request's vi
 shows whether there are changes to review. To fail the step itself while changes wait for review:
 
 ```yaml
-- uses: visualtests-dev/action@<commit-sha>
+- uses: visualtests-dev/action/upload@<commit-sha>
   with:
     suite: pages
     fail-on-changes: true
@@ -272,7 +249,7 @@ Use the build link for a pending result or enable `fail-on-changes` to require a
 
 ```yaml
 - id: visual
-  uses: visualtests-dev/action@<commit-sha>
+  uses: visualtests-dev/action/upload@<commit-sha>
   with:
     suite: pages
 - name: Report the comparison
@@ -288,16 +265,16 @@ Use the build link for a pending result or enable `fail-on-changes` to require a
     esac
 ```
 
-## Ladle stories
+## Capture Ladle separately
 
-Add [`@visualtests/capture`](https://github.com/visualtests-dev/sdk/tree/main/packages/capture) to
+If you need the screenshots on disk for another step, add [`@visualtests/capture`](https://github.com/visualtests-dev/sdk/tree/main/packages/capture) to
 your Ladle project's dev dependencies. Capture its build, then upload the resulting folder.
 
 ```yaml
 - run: pnpm exec visualtests-capture install --with-deps
 - run: pnpm exec ladle build
 - run: pnpm exec visualtests-capture ladle build --out visualtests
-- uses: visualtests-dev/action@<commit-sha>
+- uses: visualtests-dev/action/upload@<commit-sha>
   with:
     suite: components
     path: visualtests
@@ -306,7 +283,7 @@ your Ladle project's dev dependencies. Capture its build, then upload the result
 ## A project in a subfolder
 
 ```yaml
-- uses: visualtests-dev/action@<commit-sha>
+- uses: visualtests-dev/action/upload@<commit-sha>
   with:
     suite: pages
     working-directory: web # screenshots in web/test-results
@@ -317,7 +294,7 @@ your Ladle project's dev dependencies. Capture its build, then upload the result
 If you were given access to the visualtests staging environment, point the action at its API:
 
 ```yaml
-- uses: visualtests-dev/action@<commit-sha>
+- uses: visualtests-dev/action/upload@<commit-sha>
   with:
     suite: pages
     api-url: https://api.staging.visualtests.dev
@@ -355,39 +332,39 @@ If you were given access to the visualtests staging environment, point the actio
 
 ## Fork pull request previews
 
-A Visualtests owner or admin can enable **Allow fork PR uploads** in the public
-repository’s **Settings**. The Visualtests GitHub App needs **Actions: Read-only** on the
-installation. In the GitHub repository’s **Settings → Actions →
-General**, choose **Require approval for all external contributors** if a maintainer must
-approve each external contributor workflow. Use GitHub-hosted runners.
+Use the same Visualtests step on pushes and pull requests. If your workflow has separate
+upload and fork preview steps, replace them with `upload` from the pinned example.
+The older Action paths still work.
 
-In the starter workflow above, keep `if: github.actor != 'dependabot[bot]'` on the job
-and move the repository check to the regular upload step. After capture, use these two steps.
-The fork action skips pushes and same-repository pull requests.
+1. In the public repository’s Visualtests **Settings**, enable **Allow fork PR uploads**.
+   An owner or admin can do this. The GitHub App installation needs **Actions: Read-only**.
+2. Copy the [fork-enabled Playwright workflow](examples/playwright-with-forks.yml), or replace
+   the job's `if` and add `actions: read` as shown below. The same edits apply to the Storybook
+   and Ladle examples.
 
 ```yaml
-- uses: visualtests-dev/action@<commit-sha>
-  if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-  with:
-    suite: pages
-    require-sidecars: true
-- uses: visualtests-dev/action/fork-preview@<commit-sha>
-  with:
-    suite: pages
-    require-sidecars: true
+jobs:
+  visual:
+    if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      id-token: write # pushes and same-repository PRs
+      actions: read # check when GitHub can see the fork proof
 ```
 
-The action creates a small GitHub artifact for authentication and sends screenshots directly to
-Visualtests. It needs no workflow secrets or OIDC permission. Keep the regular upload action for
-pushes and same-repository pull requests.
+Use GitHub-hosted runners on `pull_request` and keep secrets out of the job. To approve
+external runs before they spend credits, select **Require approval for all external contributors**
+under GitHub’s **Settings → Actions → General**.
 
-Fork previews accept one unsharded upload per suite per run attempt, with the same screenshot and
-pack limits as regular builds. Screenshots count toward the organization’s screenshot allowance
-or credits. The upstream pull request gets an advisory **fork preview** check and a preview in
-the sticky comment. Comparison counts are public. Fork code controls which screenshots it submits.
-Signed-in reviewers can comment, approve or reject changes on that preview alone.
-If a branch rule requires the regular
-`Visual tests (<suite>)` check, the advisory check cannot satisfy it.
+A fork run uses a small proof artifact and uploads screenshots directly to Visualtests.
+Open the PR comment to review them. The check stays neutral because the contributor controls
+the screenshots. Reviewers can comment, approve or reject changes on that preview alone.
+It cannot update the baseline or satisfy a required full-suite check.
+
+Comparison counts are public. Previews use organization credits and accept one unsharded
+upload per suite per run attempt. They ignore `fail-on-changes`, `allow-removals` and `nonce`.
+If fork uploads are disabled, the service skips the upload after capture. Use the standard
+workflow to skip the entire job, including setup and tests.
 
 ## Troubleshooting
 
@@ -399,7 +376,7 @@ before setting `include` or `exclude`.
 **"This job can't get a GitHub OIDC token".** Add `id-token: write` (and `contents: read`) to the
 job's or the workflow's `permissions:`, as in [Permissions](#permissions).
 
-**"Fork PR previews are off for this repository".** The action skips fork uploads by default.
+**“Fork preview skipped.”** Fork uploads are off by default.
 To enable them on a public repository, see [Fork pull request previews](#fork-pull-request-previews).
 
 **"This is a shallow clone".** visualtests compares with the nearest recent commit that has a

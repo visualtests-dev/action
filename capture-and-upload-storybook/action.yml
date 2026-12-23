@@ -1,0 +1,134 @@
+name: Visualtests — Capture and upload Storybook screenshots
+description: Capture and upload Storybook screenshots from a static build and link to the visual review.
+author: visualtests
+branding:
+  icon: eye
+  color: purple
+inputs:
+  build-dir:
+    description: Directory containing the built Storybook, relative to working-directory.
+    default: storybook-static
+  suite:
+    description: The suite name for the baseline and pull request check.
+    default: storybook
+  working-directory:
+    description: The directory containing the Storybook project.
+    default: .
+  viewports:
+    description: One name=WIDTHxHEIGHT[@SCALE] viewport per line. Defaults to desktop=1280x800.
+  install-deps:
+    description: Install Chromium system dependencies on Linux. Set to false on an already prepared runner.
+  include:
+    description: Story IDs to capture, one pattern per line.
+  exclude:
+    description: Story IDs to skip, one pattern per line.
+  subset:
+    description: Compare the selected screenshots without treating omitted screenshots as removed.
+    default: "false"
+  fail-on-changes:
+    description: Fail the step when the visual review has changes.
+    default: "false"
+  modes:
+    description: A JSON object mapping named modes to Storybook globals.
+  full-page:
+    description: Capture the full scrollable page at each viewport.
+    default: "false"
+outputs:
+  build-url:
+    description: The page to review the build on (the pull request's page for a pull request).
+    value: ${{ steps.regular.outputs.build-url || steps.submit.outputs.build-url || steps.proof.outputs.build-url }}
+  build-id:
+    description: The build's id.
+    value: ${{ steps.regular.outputs.build-id || steps.submit.outputs.build-id || steps.proof.outputs.build-id }}
+  build-number:
+    description: The build's number in this repository.
+    value: ${{ steps.regular.outputs.build-number || steps.submit.outputs.build-number || steps.proof.outputs.build-number }}
+  status:
+    description: "The build's status: passed, changes_requested, accepted, rejected, failed, expired, superseded, pending (waiting for other shards) or one still being compared; `error` when nothing was uploaded."
+    value: ${{ steps.regular.outputs.status || steps.submit.outputs.status || steps.proof.outputs.status }}
+  changed:
+    description: How many screenshots changed.
+    value: ${{ steps.regular.outputs.changed || steps.submit.outputs.changed || steps.proof.outputs.changed }}
+  added:
+    description: How many screenshots are new.
+    value: ${{ steps.regular.outputs.added || steps.submit.outputs.added || steps.proof.outputs.added }}
+  removed:
+    description: How many screenshots are gone.
+    value: ${{ steps.regular.outputs.removed || steps.submit.outputs.removed || steps.proof.outputs.removed }}
+  unchanged:
+    description: How many screenshots are unchanged.
+    value: ${{ steps.regular.outputs.unchanged || steps.submit.outputs.unchanged || steps.proof.outputs.unchanged }}
+runs:
+  using: composite
+  steps:
+    - name: Prepare fork proof
+      id: proof
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name && github.actor != 'dependabot[bot]'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../dist/fork.mjs" prepare storybook
+      env:
+        INPUT_BUILD-DIR: ${{ inputs.build-dir }}
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_WORKING-DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_VIEWPORTS: ${{ inputs.viewports }}
+        INPUT_INSTALL-DEPS: ${{ inputs.install-deps }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_SUBSET: ${{ inputs.subset }}
+        INPUT_FAIL-ON-CHANGES: ${{ inputs.fail-on-changes }}
+        INPUT_MODES: ${{ inputs.modes }}
+        INPUT_FULL-PAGE: ${{ inputs.full-page }}
+    - name: Register fork proof
+      id: artifact
+      if: steps.proof.outputs.name != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ steps.proof.outputs.name }}
+        path: ${{ steps.proof.outputs.marker }}
+        retention-days: 1
+        if-no-files-found: error
+    - name: Upload fork preview
+      id: submit
+      if: steps.artifact.outputs.artifact-id != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../dist/fork.mjs" submit
+      env:
+        INPUT_BUILD-DIR: ${{ inputs.build-dir }}
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_WORKING-DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_VIEWPORTS: ${{ inputs.viewports }}
+        INPUT_INSTALL-DEPS: ${{ inputs.install-deps }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_SUBSET: ${{ inputs.subset }}
+        INPUT_FAIL-ON-CHANGES: ${{ inputs.fail-on-changes }}
+        INPUT_MODES: ${{ inputs.modes }}
+        INPUT_FULL-PAGE: ${{ inputs.full-page }}
+        INPUT_PATH: ${{ steps.proof.outputs.screenshots }}
+        INPUT_REQUIRE-SIDECARS: "true"
+        FORK_JOB_TOKEN: ${{ github.token }}
+        FORK_PROOF_FILE: ${{ steps.proof.outputs.secret }}
+        FORK_PROOF_ARTIFACT: ${{ steps.artifact.outputs.artifact-id }}
+    - name: Visualtests — Capture and upload Storybook screenshots
+      id: regular
+      if: github.actor != 'dependabot[bot]' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../storybook/index.mjs"
+      env:
+        INPUT_BUILD-DIR: ${{ inputs.build-dir }}
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_WORKING-DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_VIEWPORTS: ${{ inputs.viewports }}
+        INPUT_INSTALL-DEPS: ${{ inputs.install-deps }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_SUBSET: ${{ inputs.subset }}
+        INPUT_FAIL-ON-CHANGES: ${{ inputs.fail-on-changes }}
+        INPUT_MODES: ${{ inputs.modes }}
+        INPUT_FULL-PAGE: ${{ inputs.full-page }}
+    - name: Clean up fork capture
+      if: always() && steps.proof.outputs.workspace != ''
+      shell: bash
+      run: "node -e 'require(\"node:fs\").rmSync(process.env.VISUALTESTS_WORKSPACE, { recursive: true, force: true })'"
+      env:
+        VISUALTESTS_WORKSPACE: ${{ steps.proof.outputs.workspace }}

@@ -10242,7 +10242,7 @@ async function uploadCommand(dir, values, deps) {
 * token (or secrets) from GitHub, so `id-token: write` would not help there.
 */
 async function noTokenAdvice(deps) {
-	if (await fromFork(deps.env, deps.readText)) return "no token: for a fork pull request, enable fork PR uploads in the upstream repository’s Visualtests settings and use visualtests-dev/action/fork-preview";
+	if (await fromFork(deps.env, deps.readText)) return "no token: for a fork pull request, enable fork PR uploads in the upstream repository’s Visualtests settings and use visualtests-dev/action/upload";
 	return "no token: in GitHub Actions, give the job `permissions: id-token: write`; elsewhere, set --token or VISUALTESTS_TOKEN";
 }
 /** `upload`'s numbers and nonce, checked before anything is sent; a string says what's wrong. */
@@ -10439,7 +10439,7 @@ async function authorizeForkPreview(inputs, deps, proof) {
 		deps.log(`::add-mask::${token}`);
 		return { token };
 	} catch (error) {
-		if (error instanceof ApiError && error.code === "fork_previews_off") return { skip: "Visualtests skipped the upload because fork PR previews are off for this repository." };
+		if (error instanceof ApiError && error.code === "fork_previews_off") return { skip: "Fork preview skipped. Enable Allow fork PR uploads in the upstream repository’s Visualtests settings." };
 		if (!(error instanceof ApiError) || error.code !== "fork_proof_pending" || retryAfter > 4e3) throw error;
 		await deps.sleep(retryAfter);
 		retryAfter *= 2;
@@ -10538,7 +10538,7 @@ permissions:
   id-token: write
 
 Setting \`permissions:\` replaces the defaults, so keep \`contents: read\` for actions/checkout.`;
-const FORK = `This job is running on a fork pull request without upload credentials. Use the visualtests-dev/action/fork-preview action and enable fork PR uploads in the upstream repository's Visualtests settings.`;
+const FORK = `This job is running on a fork pull request without upload credentials. Use the visualtests-dev/action/upload action and enable fork PR uploads in the upstream repository's Visualtests settings.`;
 const DEPENDABOT = `This run was started by Dependabot, whose runs GitHub treats like a fork's pull request: no OIDC token and no secrets, so it can't upload to visualtests. To skip the upload for Dependabot only, use this as the step's condition:
 
 if: \${{ !cancelled() && github.actor != 'dependabot[bot]' }}`;
@@ -10700,7 +10700,9 @@ async function runAction(deps, capture, proof) {
 		...uploadValues(inputs),
 		...fork && {
 			subset: true,
-			"fail-on-changes": false
+			"fail-on-changes": false,
+			"allow-removals": false,
+			nonce: void 0
 		}
 	}, {
 		...deps,
@@ -10719,7 +10721,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.a0aa57d4561cb83e4ce03dae82f7bc9b46e06fdc", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.8c30762f358271834fe0246d584834417d1e9faf", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

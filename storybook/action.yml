@@ -1,5 +1,5 @@
-name: visualtests Storybook
-description: Capture a built Storybook and review the screenshots in visualtests.
+name: Visualtests — Capture and upload Storybook screenshots
+description: Capture and upload Storybook screenshots from a static build and link to the visual review.
 author: visualtests
 branding:
   icon: eye
