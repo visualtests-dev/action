@@ -25,6 +25,7 @@ tests:
 name: visual
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
   schedule:
@@ -36,19 +37,24 @@ permissions:
 
 jobs:
   visual:
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.66.0-noble
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 201 # finds the reference build among recent commits
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
+      # Build your app and prepare any test data here. Use Playwright's webServer to start it.
       - run: pnpm exec playwright test
       - uses: visualtests-dev/action@<commit-sha>
-        if: ${{ !cancelled() }} # upload even when a test failed
         with:
           suite: pages
+          require-sidecars: true
 ```
 
 The action reads the branch, commit and pull request from the workflow, uploads only images
@@ -61,9 +67,15 @@ Land the workflow on your default branch and wait for an **accepted** build for 
 request that runs before this can report every screenshot as added. Once the baseline exists, make
 one visual change on a pull request and check the review link.
 
+The example runs on pushes to `main` and pull requests targeting `main`. If your default branch
+has a different name, update both branch lists. Add any other pull request base branches you use,
+such as `release`, to `pull_request.branches`.
+
 Use the same Action for [Vitest Browser Mode](https://visualtests.dev/docs/#vitest) or a
 [static deployment](https://visualtests.dev/docs/#static-deployments). Wait for capture to
 succeed and set `path` and `suite` from the recipe. Omit `require-sidecars` when uploading plain PNGs.
+Use the [cross-browser guide](https://visualtests.dev/docs/cross-browser/) to upload Chrome,
+Edge, Firefox, and native Safari screenshots to separate suites.
 
 ## Upload Cypress captures
 
@@ -188,6 +200,7 @@ jobs:
           fetch-depth: 201
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
+      # Build your app and prepare any test data here. Use Playwright's webServer to start it.
       - run: pnpm exec playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: visualtests-dev/action@<commit-sha>
         if: ${{ !cancelled() }}
