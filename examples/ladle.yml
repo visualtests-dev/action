@@ -30,4 +30,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Build shared packages or generate assets your stories need here.
       - run: pnpm exec ladle build
-      - uses: visualtests-dev/action/ladle@6c02abcf8523423c18bafe6ed2b2143e33b26f1f
+      - uses: visualtests-dev/action/ladle@aabe0abbfbe08a1b172ce4e950ad050d4cd9fab5
