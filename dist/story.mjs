@@ -7429,6 +7429,8 @@ const MeSchema = object({
 		github_user_id: string().nullable(),
 		workos_user_id: string().nullable()
 	}),
+	/** An omitted organization may be temporarily unverifiable. */
+	organizations_complete: literal(false).optional(),
 	organizations: array(object({
 		id: string(),
 		slug: string(),
@@ -7438,6 +7440,8 @@ const MeSchema = object({
 		workos_org_id: string().nullable(),
 		role: RoleSchema,
 		permissions: PermissionSchema.array().optional(),
+		/** Missing repositories may still be accessible by their exact path. */
+		repositories_complete: literal(false).optional(),
 		repositories: array(object({
 			id: string(),
 			slug: string(),
@@ -8657,7 +8661,7 @@ const endpoints = {
 		access: "session",
 		response: MeSchema,
 		status: [200],
-		errors: []
+		errors: ["sign_in_unavailable"]
 	},
 	"stripe.webhook": {
 		id: "stripe.webhook",
@@ -10390,7 +10394,7 @@ function actionDeps() {
 	return {
 		env: process.env,
 		fetch,
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.8b62b9f087a6bb7dfd95450b23b7e7bef888ed39", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.25d30fba5a24b7417d9971fdecec5ca514a52c6a", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

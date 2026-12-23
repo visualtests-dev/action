@@ -7478,6 +7478,8 @@ object({
 		github_user_id: string().nullable(),
 		workos_user_id: string().nullable()
 	}),
+	/** An omitted organization may be temporarily unverifiable. */
+	organizations_complete: literal(false).optional(),
 	organizations: array(object({
 		id: string(),
 		slug: string(),
@@ -7487,6 +7489,8 @@ object({
 		workos_org_id: string().nullable(),
 		role: RoleSchema,
 		permissions: PermissionSchema.array().optional(),
+		/** Missing repositories may still be accessible by their exact path. */
+		repositories_complete: literal(false).optional(),
 		repositories: array(object({
 			id: string(),
 			slug: string(),
