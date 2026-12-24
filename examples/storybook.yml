@@ -29,4 +29,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Build shared packages or generate assets your stories need here.
       - run: pnpm exec storybook build
-      - uses: visualtests-dev/action/capture-and-upload-storybook@7bfb4f3e72ac724732298d87c87934659f7a6c62
+      - uses: visualtests-dev/action/capture-and-upload-storybook@c067acd2ea63b9e8a98b691ace7c2cf8c21052a3
