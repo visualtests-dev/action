@@ -7196,6 +7196,31 @@ const CreatedApiKeySchema = object({
 	secret: string()
 });
 const ManagementResultSchema = object({ ok: literal(true) });
+const RepositoryReviewersSchema = object({ reviewers: array(object({
+	id: uuid(),
+	login: string(),
+	github_id: string(),
+	repository: string().nullable(),
+	created_at: number$1().int()
+})) });
+/** Optimistic precondition only. The server still checks the live installation and admin. */
+const ReviewerBindingSchema = object({
+	installation_id: Id,
+	github_home_revision: number$1().int().nonnegative()
+});
+const ReviewerLookupSchema = object({ login: string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/) });
+const ReviewerIdentitySchema = object({ github_id: string().regex(/^[1-9][0-9]{0,19}$/) });
+const ReviewerChangeSchema = discriminatedUnion("action", [ReviewerLookupSchema.extend({
+	...ReviewerIdentitySchema.shape,
+	action: literal("invite"),
+	id: uuid(),
+	repository: Id,
+	repository_id: Id,
+	reviewer_binding: ReviewerBindingSchema
+}), object({
+	action: literal("revoke"),
+	id: uuid()
+})]);
 // ../../packages/shared/src/github.ts
 /** A GitHub id (installation, account, repository), as a decimal string. */
 const GitHubIdSchema = string().regex(/^[1-9][0-9]{0,19}$/, "a GitHub id: decimal digits");
@@ -7483,13 +7508,16 @@ const MeSchema = object({
 		workos_org_id: string().nullable(),
 		role: RoleSchema,
 		permissions: PermissionSchema.array().optional(),
+		repository_only: literal(true).optional(),
+		can_manage_reviewers: literal(true).optional(),
 		/** Missing repositories may still be accessible by their exact path. */
 		repositories_complete: literal(false).optional(),
 		repositories: array(object({
 			id: string(),
 			slug: string(),
 			full_name: string(),
-			enabled: boolean()
+			enabled: boolean(),
+			reviewer_binding: ReviewerBindingSchema.optional()
 		}))
 	}))
 });
@@ -8112,6 +8140,48 @@ const orgsMembersChange = {
 	params: organizationParams,
 	body: MembershipChangeSchema,
 	response: ManagementResultSchema,
+	status: [200],
+	errors: [
+		...organizationManagementErrors,
+		"not_found",
+		"membership_conflict"
+	]
+};
+const orgsReviewers = {
+	id: "orgs.reviewers",
+	method: "GET",
+	path: "/v1/orgs/{org}/reviewers",
+	summary: "List external reviewers invited to individual repositories in this GitHub workspace.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	response: RepositoryReviewersSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsReviewersResolve = {
+	id: "orgs.reviewers.resolve",
+	method: "POST",
+	path: "/v1/orgs/{org}/reviewers/resolve",
+	summary: "Resolve a personal GitHub username before starting an invitation. Does not grant access.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	body: ReviewerLookupSchema,
+	response: ReviewerIdentitySchema,
+	status: [200],
+	errors: [...organizationManagementErrors, "not_found"]
+};
+const orgsReviewersChange = {
+	id: "orgs.reviewers.change",
+	method: "POST",
+	path: "/v1/orgs/{org}/reviewers",
+	summary: "Invite a GitHub account to review one repository or revoke an existing invitation. GitHub workspace admins only.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	body: ReviewerChangeSchema,
+	response: ManagementResultSchema.extend({ already_granted_to: ReviewerIdentitySchema.shape.github_id.optional() }),
 	status: [200],
 	errors: [
 		...organizationManagementErrors,
@@ -8848,6 +8918,9 @@ const endpoints = {
 	"orgs.billing": orgsBilling,
 	"orgs.billing.checkoutAttempt": orgsBillingCheckoutAttempt,
 	"orgs.billing.portal": orgsBillingPortal,
+	"orgs.reviewers": orgsReviewers,
+	"orgs.reviewers.resolve": orgsReviewersResolve,
+	"orgs.reviewers.change": orgsReviewersChange,
 	"orgs.members": orgsMembers,
 	"orgs.members.change": orgsMembersChange,
 	"orgs.api-keys": orgsApiKeys,
@@ -10482,7 +10555,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.7e495377d0e70ef27bb8235f373b92e4e0715acc", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.131fb8e3f2ac97ad0e5b6c5067f8dc0ac5f9fb2e", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
