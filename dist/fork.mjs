@@ -6584,7 +6584,11 @@ const SnapshotReviewRequestSchema = ReviewRequestSchema.safeExtend({
 	if_decision_snapshot: string().min(1).max(200)
 });
 /** A browser edit also belongs to the signed-in account that produced it. */
-const SessionReviewRequestSchema = SnapshotReviewRequestSchema.safeExtend({ if_reviewer: ReviewerSubjectSchema });
+const SessionReviewRequestSchema = SnapshotReviewRequestSchema.safeExtend({
+	/** Fresh per browser batch. A read can confirm the commit after a lost response. */
+	operation_id: uuid().optional(),
+	if_reviewer: ReviewerSubjectSchema
+});
 /**
 * A re-run build's link to the previous attempt (`rerun_of` at create). Shards that don't register
 * by `settles_at` are filled from `build_id` (`inherited_shards`): their screenshots as that build
@@ -6838,6 +6842,8 @@ const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
 	total: true
 }).extend({
 	decision_snapshot: string().min(1),
+	/** Present only for the caller's last committed operation at this build revision. */
+	last_operation_id: uuid().optional(),
 	analysis: array(object({
 		name: ScreenshotNameSchema,
 		result: AiAnalysisSchema
@@ -6847,6 +6853,7 @@ const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
 const ReviewCatalogPageSchema = ReviewDecisionPageSchema.extend({ entries: array(ReviewCatalogEntrySchema) });
 const ReviewResultSchema = object({
 	build: BuildSchema,
+	operation_id: uuid().optional(),
 	decisions: array(DecisionViewSchema),
 	/** A session receipt pins the next batch to the decisions just written. */
 	decision_snapshot: string().min(1).optional()
@@ -8552,7 +8559,7 @@ const endpoints = {
 	"repos.builds.session-review": {
 		...inRepository(buildsReview, "repos.builds.session-review"),
 		path: "/v1/repos/{org}/{repo}/builds/{id}/session/review",
-		summary: "Save a browser review only if the signed-in user matches if_reviewer (user:<id>) and both if_review_revision and if_decision_snapshot are current. An empty batch advances only the revision. Use the returned revision and snapshot for the next batch.",
+		summary: "Save a browser review only if the signed-in user matches if_reviewer (user:<id>) and both if_review_revision and if_decision_snapshot are current. An empty batch advances only the revision. Supply a fresh operation_id (UUID) for each batch to verify a lost response via last_operation_id on a fresh decision read. A repeated write at a consumed revision is stale.",
 		access: "session",
 		permission: {
 			name: "reviews:decide",
@@ -10744,7 +10751,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.b6d3f2b744d6d9794f6f8afca2ddb9b8df8840f0", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.7e495377d0e70ef27bb8235f373b92e4e0715acc", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
