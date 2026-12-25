@@ -7325,7 +7325,9 @@ const InstallationViewSchema = object({
 		slug: string(),
 		name: string()
 	}),
-	free_allowance: _enum(FREE_ALLOWANCE_STATES)
+	free_allowance: _enum(FREE_ALLOWANCE_STATES),
+	/** Direct GitHub sessions can confirm single-destination workspace setup. */
+	direct_setup: literal(true).optional()
 });
 /** Link to an existing organization, or create one with the defaults returned by the service. */
 const LinkInstallationSchema = union([object({ org: OrgSlugSchema }), object({ new_org: object({

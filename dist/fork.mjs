@@ -7283,7 +7283,9 @@ const InstallationViewSchema = object({
 		slug: string(),
 		name: string()
 	}),
-	free_allowance: _enum(FREE_ALLOWANCE_STATES)
+	free_allowance: _enum(FREE_ALLOWANCE_STATES),
+	/** Direct GitHub sessions can confirm single-destination workspace setup. */
+	direct_setup: literal(true).optional()
 });
 /** Link to an existing organization, or create one with the defaults returned by the service. */
 const LinkInstallationSchema = union([object({ org: OrgSlugSchema }), object({ new_org: object({
@@ -11002,7 +11004,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.273696d631c8ba00d305e9ec1b20c93b3a05c645", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.1e20a59a91d83240958a8e35405c233c9a192f9c", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
