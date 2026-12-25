@@ -29,7 +29,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Start your app with Playwright’s webServer or add a setup step here.
       - run: pnpm exec playwright test
-      - uses: visualtests-dev/action/upload@74d9c819e4829794d039831c029f6bab8b793665
+      - uses: visualtests-dev/action/upload@9c74749a6a60f5e274911dd5658ce343bcf16459
         with:
           suite: pages
           require-sidecars: true
