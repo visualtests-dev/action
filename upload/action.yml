@@ -61,7 +61,7 @@ outputs:
     description: The build's number in this repository.
     value: ${{ steps.regular.outputs.build-number || steps.submit.outputs.build-number || steps.proof.outputs.build-number }}
   status:
-    description: "The build's status: passed, changes_requested, accepted, rejected, failed, expired, superseded, pending (waiting for other shards) or one still being compared; `error` when nothing was uploaded."
+    description: "The build's status: passed, changes_requested, accepted, rejected, failed, expired, superseded, pending (waiting for other shards), or one still being compared. Also `skipped` for a fork preview without a baseline, or `error` if the upload could not start."
     value: ${{ steps.regular.outputs.status || steps.submit.outputs.status || steps.proof.outputs.status }}
   changed:
     description: How many screenshots changed.

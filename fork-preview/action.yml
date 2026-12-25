@@ -48,8 +48,8 @@ outputs:
     value: ${{ steps.submit.outputs.status }}
     description: >-
       The build's status: passed, changes_requested, accepted, rejected, failed, expired,
-      superseded, pending (waiting for other shards) or one still being compared; `error` when
-      nothing was uploaded.
+      superseded, pending (waiting for other shards), or one still being compared. Also
+      `skipped` for a fork preview without a baseline, or `error` if the upload could not start.
   changed:
     value: ${{ steps.submit.outputs.changed }}
     description: How many screenshots changed.

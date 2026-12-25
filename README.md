@@ -330,6 +330,8 @@ If you were given access to the visualtests staging environment, point the actio
 | `removed`      | How many are gone.                                                                                                                                                                                     |
 | `unchanged`    | How many are unchanged.                                                                                                                                                                                |
 
+When a fork preview has no baseline, `status` is `skipped` and the build outputs are empty.
+
 ## Fork pull request previews
 
 Use the same Visualtests step on pushes and pull requests. If your workflow has separate
@@ -376,8 +378,13 @@ before setting `include` or `exclude`.
 **"This job can't get a GitHub OIDC token".** Add `id-token: write` (and `contents: read`) to the
 job's or the workflow's `permissions:`, as in [Permissions](#permissions).
 
-**“Fork preview skipped.”** Fork uploads are off by default.
-To enable them on a public repository, see [Fork pull request previews](#fork-pull-request-previews).
+**“Fork preview skipped. No eligible baseline yet.”** Run the full visual suite using the same
+suite name on the configured baseline branch if one is set. Otherwise, use the upstream PR base
+branch. If the build needs review, approve it in Visualtests. Then rerun the PR workflow. The
+skipped upload sends no screenshots.
+
+**“Fork preview skipped. Enable Allow fork PR uploads.”** To enable uploads on a public
+repository, see [Fork pull request previews](#fork-pull-request-previews).
 
 **"This is a shallow clone".** visualtests compares with the nearest recent commit that has a
 build, so it needs some history: check out with `fetch-depth: 201`.

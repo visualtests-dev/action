@@ -8531,6 +8531,7 @@ const currentEndpoints = {
 		response: BuildSchema,
 		status: [201],
 		errors: [
+			"fork_preview_no_baseline",
 			"nonce_conflict",
 			"pr_mismatch",
 			"ref_mismatch",
@@ -10410,6 +10411,14 @@ async function uploadCommand(dir, values, deps) {
 				build: buildInput
 			});
 		} catch (error) {
+			if (!seen.build && deps.forkPreviewToken && error instanceof ApiError && error.code === "fork_preview_no_baseline") {
+				const skipped = `Fork preview skipped. ${error.message}`;
+				deps.out(skipped);
+				return {
+					code: 0,
+					skipped
+				};
+			}
 			if (!(error instanceof StillRunning)) throw error;
 			const { reviewUrl } = seen;
 			stillRunning(error.build, reviewUrl, flags.timeoutMinutes, failOnChanges, deps);
@@ -10753,14 +10762,14 @@ async function preflight(env, readText) {
 	return NO_OIDC;
 }
 // src/report.ts
-/** The step's outputs. With no build (nothing was uploaded), `status` is `error` and the rest empty. */
+/** The step's outputs. With no build, only the `error` or `skipped` status is set. */
 function outputsOf(outcome) {
 	const { build } = outcome;
 	return {
 		"build-url": outcome.reviewUrl ?? "",
 		"build-id": build?.id ?? "",
 		"build-number": build ? String(build.number) : "",
-		status: build?.status ?? "error",
+		status: build?.status ?? (outcome.skipped ? "skipped" : "error"),
 		changed: build ? String(build.counts.changed) : "",
 		added: build ? String(build.counts.added) : "",
 		removed: build ? String(build.counts.removed) : "",
@@ -10792,7 +10801,7 @@ function jobSummary(suite, outcome, minutes) {
 	const lines = [`### visualtests: ${markdownText(suite)}`, ""];
 	const { build } = outcome;
 	if (!build) {
-		lines.push("**Nothing was uploaded.**", "", fenced(outcome.error ?? "The upload stopped."));
+		lines.push("**Nothing was uploaded.**", "", fenced(outcome.skipped ?? outcome.error ?? "The upload stopped."));
 		return `${lines.join("\n")}\n`;
 	}
 	const headline = outcome.error ? "Stopped by an error" : HEADLINES[build.status];
@@ -10924,7 +10933,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.97a990dfd21bd79a6e368c9749ef67f8661d6c3c", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.687f9ff6ce2c9c13818a56e5eece121e4a830e5c", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
