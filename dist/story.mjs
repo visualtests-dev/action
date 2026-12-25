@@ -7465,6 +7465,24 @@ const lenientInteger = (description, check) => ({
 });
 const HealthSchema = object({ ok: literal(true) });
 const BuildListSchema = array(BuildSchema);
+const IngestEvidenceKindSchema = _enum(["changed", "removed"]);
+const IngestEvidenceEntrySchema = ResultEntrySchema.pick({
+	name: true,
+	status: true,
+	changed_pixels: true,
+	changed_ratio: true,
+	region_count: true,
+	size_changed: true,
+	error: true
+}).extend({ status: IngestEvidenceKindSchema });
+const IngestStatusSchema = BuildSchema.omit({
+	ai_findings: true,
+	ai_coverage: true,
+	review_revision: true
+}).extend({ evidence: object({
+	entries: array(IngestEvidenceEntrySchema).max(10),
+	has_more: boolean()
+}).nullable().optional() });
 const RegisterResultSchema = object({ 
 /** The SHA-256 of every image the repository doesn't hold (docs/retention.md): upload these. */
 missing: array(Sha256Schema) });
@@ -7483,6 +7501,18 @@ const FinalizeResultSchema = object({
 });
 const LogoutResultSchema = object({ signed_out: literal(true) });
 const BillingKindSchema = _enum(["self_serve", "enterprise"]);
+const OrganizationClosurePreviewSchema = discriminatedUnion("status", [
+	object({ status: literal("assistance_required") }),
+	object({ status: literal("sign_in_required") }),
+	object({
+		status: literal("eligible"),
+		organization_id: string(),
+		slug: string(),
+		name: string(),
+		repositories: number$1().int().nonnegative(),
+		confirmation: string()
+	})
+]);
 /** The signed-in person: who they are, their organizations and roles, and each one's repositories. */
 const MeSchema = object({
 	/** The GitHub App for this environment, when configured. */
@@ -7642,9 +7672,8 @@ const buildsGet = {
 	id: "builds.get",
 	method: "GET",
 	path: "/v1/builds/{id}",
-	summary: "One build. GitHub Actions OIDC can poll builds for its own pull request or branch.",
+	summary: "One build with its review status.",
 	access: "credential",
-	oidc: true,
 	permission: readBuilds,
 	params: { id: buildId },
 	response: BuildSchema,
@@ -7851,7 +7880,7 @@ const buildsRender = {
 const sessionGet = {
 	id: "session.get",
 	method: "GET",
-	path: "/v1/session",
+	path: "/v1/credential-context",
 	summary: "Who this credential is, for the UI: its organization and repository by name, and its scopes.",
 	access: "credential",
 	permission: readBuilds,
@@ -8501,7 +8530,7 @@ const endpoints = {
 	"builds.create": {
 		id: "builds.create",
 		method: "POST",
-		path: "/v1/builds",
+		path: "/v1/ingest/builds",
 		summary: "Create a build, or join the build its nonce already names.",
 		access: "upload",
 		body: CreateBuildSchema,
@@ -8522,7 +8551,7 @@ const endpoints = {
 	"builds.forkPreview.authorize": {
 		id: "builds.forkPreview.authorize",
 		method: "POST",
-		path: "/v1/builds/fork-previews",
+		path: "/v1/ingest/fork-preview-grants",
 		summary: "Request a short-lived credential for a fork PR preview in an active GitHub Actions run.",
 		access: "public",
 		body: ForkPreviewRequestSchema,
@@ -8538,6 +8567,29 @@ const endpoints = {
 		]
 	},
 	"builds.list": buildsList,
+	"ingest.builds.status": {
+		id: "ingest.builds.status",
+		method: "GET",
+		path: "/v1/ingest/builds/{id}/status",
+		summary: "Upload status for one authorized build, with optional bounded change evidence and no image access.",
+		access: "upload",
+		params: { id: buildId },
+		query: { evidence: {
+			schema: IngestEvidenceKindSchema.optional(),
+			description: "First changed or removed names in the published comparison for CI reporting.",
+			invalid: {
+				code: "bad_request",
+				message: () => "evidence must be changed or removed"
+			}
+		} },
+		response: IngestStatusSchema,
+		status: [200],
+		errors: [
+			"pr_mismatch",
+			"ref_mismatch",
+			"build_not_found"
+		]
+	},
 	"builds.get": buildsGet,
 	"builds.results": buildsResults,
 	"builds.tests": buildsTests,
@@ -8697,7 +8749,13 @@ const endpoints = {
 			"render_failed"
 		]
 	},
-	"repos.session.get": inRepository(sessionGet, "repos.session.get"),
+	"ui.repos.get": {
+		...sessionGet,
+		id: "ui.repos.get",
+		path: "/ui-api/repos/{org}/{repo}",
+		summary: "The signed-in person's access to the named repository.",
+		params: repositoryParams
+	},
 	"repos.pulls.list": inRepository(pullsList, "repos.pulls.list"),
 	"repos.pulls.search": inRepository(pullsSearch, "repos.pulls.search"),
 	"repos.pulls.get": inRepository(pullsGet, "repos.pulls.get"),
@@ -8705,8 +8763,8 @@ const endpoints = {
 	"repos.baselines.list": inRepository(baselinesList, "repos.baselines.list"),
 	"shards.register": {
 		id: "shards.register",
-		method: "POST",
-		path: "/v1/builds/{id}/shards/{shard}",
+		method: "PUT",
+		path: "/v1/ingest/builds/{id}/shards/{shard}/manifest",
 		summary: "Register a shard's screenshots; the response lists the images still to upload.",
 		access: "upload",
 		params: {
@@ -8733,8 +8791,8 @@ const endpoints = {
 	},
 	"packs.upload": {
 		id: "packs.upload",
-		method: "PUT",
-		path: "/v1/builds/{id}/packs",
+		method: "POST",
+		path: "/v1/ingest/builds/{id}/packs",
 		summary: "Upload a length-prefixed JSON manifest and its PNGs. Each PNG is verified by SHA-256 and stored separately.",
 		access: "upload",
 		params: { id: buildId },
@@ -8764,7 +8822,7 @@ const endpoints = {
 	"shards.finalize": {
 		id: "shards.finalize",
 		method: "POST",
-		path: "/v1/builds/{id}/shards/{shard}/finalize",
+		path: "/v1/ingest/builds/{id}/shards/{shard}/finalize",
 		summary: "Close a shard; when the last one closes, the build completes.",
 		access: "upload",
 		params: {
@@ -8816,10 +8874,32 @@ const endpoints = {
 		status: [200],
 		errors: ["cross_origin", "session_changed"]
 	},
+	"me.close-organization": {
+		id: "me.close-organization",
+		method: "POST",
+		path: "/ui-api/me/close-organization",
+		summary: "Permanently close access to the confirmed personal workspace. Records are retained.",
+		access: "session",
+		permission: null,
+		body: strictObject({
+			organization_id: string().min(1).max(256),
+			slug: string().min(1).max(100),
+			confirmation: string().min(1).max(4096)
+		}),
+		response: ManagementResultSchema,
+		status: [200],
+		errors: [
+			"cross_origin",
+			"session_changed",
+			"forbidden",
+			"membership_conflict",
+			"management_unavailable"
+		]
+	},
 	"me.get": {
 		id: "me.get",
 		method: "GET",
-		path: "/v1/me",
+		path: "/ui-api/me",
 		summary: "The signed-in person, their organizations, roles and permissions, and each one's repositories.",
 		access: "session",
 		response: MeSchema,
@@ -8921,6 +9001,24 @@ const endpoints = {
 	"orgs.reviewers": orgsReviewers,
 	"orgs.reviewers.resolve": orgsReviewersResolve,
 	"orgs.reviewers.change": orgsReviewersChange,
+	"orgs.closure-preview": {
+		id: "orgs.closure-preview",
+		method: "GET",
+		path: "/v1/orgs/{org}/closure-preview",
+		summary: "Review an eligible personal workspace before closing access.",
+		access: "session",
+		permission: null,
+		params: organizationParams,
+		response: OrganizationClosurePreviewSchema,
+		status: [200],
+		errors: [
+			"organization_not_found",
+			"cross_origin",
+			"session_changed",
+			"forbidden",
+			"management_unavailable"
+		]
+	},
 	"orgs.members": orgsMembers,
 	"orgs.members.change": orgsMembersChange,
 	"orgs.api-keys": orgsApiKeys,
@@ -9543,6 +9641,12 @@ var ApiClient = class {
 	getBuild(buildId, wait) {
 		return this.execute("builds.get", { params: { id: buildId } }, wait);
 	}
+	ingestStatus(buildId, { wait, evidence } = {}) {
+		return this.execute("ingest.builds.status", {
+			params: { id: buildId },
+			query: { evidence }
+		}, wait);
+	}
 	results(buildId) {
 		return this.call("builds.results", { params: { id: buildId } });
 	}
@@ -10104,7 +10208,7 @@ async function uploadShard(options) {
 			signal: client.signal
 		}, deadline, new StillRunning(build), async (remaining) => {
 			await wait(remaining, options.pollMs ?? 1e3, options.sleep);
-			return client.getBuild(created.id, remaining);
+			return client.ingestStatus(created.id, { wait: remaining });
 		});
 		options.onBuild?.(build);
 	}
@@ -10396,7 +10500,7 @@ function summary(build) {
 }
 /** One line per changed screenshot: how many pixels changed, where, or why it wasn't compared. */
 function changeLines(results) {
-	return changedEntries(results).map((entry) => {
+	return results.entries.filter((entry) => entry.status === "changed").map((entry) => {
 		if (entry.error) return `  ! ${entry.name}: not compared (${entry.error})`;
 		const pixels = (entry.changed_pixels ?? 0).toLocaleString("en-US");
 		const percent = ((entry.changed_ratio ?? 0) * 100).toFixed(2);
@@ -10405,9 +10509,6 @@ function changeLines(results) {
 		const size = entry.size_changed ? ", size changed" : "";
 		return `  ~ ${entry.name}: ${pixels} px changed (${percent}%)${outlineCount}${size}`;
 	});
-}
-function changedEntries(results) {
-	return results.entries.filter((entry) => entry.status === "changed");
 }
 /**
 * Where to review the build, then its summary and what changed in each changed screenshot. A
@@ -10426,20 +10527,19 @@ async function report(client, build, reviewUrl, deps) {
 		deps.err(removalWarning(build.counts));
 		if (!client) return void 0;
 		try {
-			const page = await client.screenshots(build.id, {
-				status: ["removed"],
-				limit: 10
-			});
-			for (const entry of page.entries) deps.out(`  - ${entry.name}`);
+			const { evidence } = await client.ingestStatus(build.id, { evidence: "removed" });
+			for (const entry of evidence?.entries ?? []) deps.out(`  - ${entry.name}`);
 		} catch (error) {
 			deps.err(`Could not list removed screenshots: ${error.message}`);
 		}
 		return;
 	}
 	if (!client || build.counts.changed === 0) return void 0;
-	const results = await client.results(build.id);
-	for (const line of changeLines(results)) deps.out(line);
-	return changedEntries(results);
+	const { evidence } = await client.ingestStatus(build.id, { evidence: "changed" });
+	if (!evidence) return void 0;
+	for (const line of changeLines(evidence)) deps.out(line);
+	if (evidence.has_more) deps.out(`  … and ${build.counts.changed - evidence.entries.length} more`);
+	return evidence.entries;
 }
 /** Which shards a pending build still waits for, and what completes it. */
 function waitingFor(build, attempt) {
@@ -10555,7 +10655,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9e6aaaee8d3f40cf87e9231016f2f73458892cc1", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.770abb3a14124165c178ebf1cff86d64a3cca301", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
@@ -10714,7 +10814,8 @@ function jobSummary(suite, outcome, minutes) {
 	if (changes.length) {
 		lines.push("Changed screenshots:", "");
 		for (const entry of changes.slice(0, 10)) lines.push(`- ${changeLine(entry)}`);
-		if (changes.length > 10) lines.push(`- and ${changes.length - 10} more`);
+		const unlisted = changed - Math.min(changes.length, 10);
+		if (unlisted > 0) lines.push(`- and ${unlisted} more`);
 		lines.push("");
 	}
 	if (outcome.error) lines.push(fenced(outcome.error), "");

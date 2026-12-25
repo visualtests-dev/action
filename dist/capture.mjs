@@ -7492,6 +7492,24 @@ const lenientInteger = (description, check) => ({
 });
 object({ ok: literal(true) });
 const BuildListSchema = array(BuildSchema);
+const IngestEvidenceKindSchema = _enum(["changed", "removed"]);
+const IngestEvidenceEntrySchema = ResultEntrySchema.pick({
+	name: true,
+	status: true,
+	changed_pixels: true,
+	changed_ratio: true,
+	region_count: true,
+	size_changed: true,
+	error: true
+}).extend({ status: IngestEvidenceKindSchema });
+BuildSchema.omit({
+	ai_findings: true,
+	ai_coverage: true,
+	review_revision: true
+}).extend({ evidence: object({
+	entries: array(IngestEvidenceEntrySchema).max(10),
+	has_more: boolean()
+}).nullable().optional() });
 object({ 
 /** The SHA-256 of every image the repository doesn't hold (docs/retention.md): upload these. */
 missing: array(Sha256Schema) });
@@ -7510,6 +7528,18 @@ object({
 });
 object({ signed_out: literal(true) });
 const BillingKindSchema = _enum(["self_serve", "enterprise"]);
+discriminatedUnion("status", [
+	object({ status: literal("assistance_required") }),
+	object({ status: literal("sign_in_required") }),
+	object({
+		status: literal("eligible"),
+		organization_id: string(),
+		slug: string(),
+		name: string(),
+		repositories: number$1().int().nonnegative(),
+		confirmation: string()
+	})
+]);
 object({
 	/** The GitHub App for this environment, when configured. */
 	github_app_slug: string().optional(),
@@ -7654,9 +7684,8 @@ const buildsGet = {
 	id: "builds.get",
 	method: "GET",
 	path: "/v1/builds/{id}",
-	summary: "One build. GitHub Actions OIDC can poll builds for its own pull request or branch.",
+	summary: "One build with its review status.",
 	access: "credential",
-	oidc: true,
 	permission: readBuilds,
 	params: { id: buildId },
 	response: BuildSchema,
@@ -7863,7 +7892,7 @@ const buildsRender = {
 const sessionGet = {
 	id: "session.get",
 	method: "GET",
-	path: "/v1/session",
+	path: "/v1/credential-context",
 	summary: "Who this credential is, for the UI: its organization and repository by name, and its scopes.",
 	access: "credential",
 	permission: readBuilds,
@@ -8138,10 +8167,14 @@ const signInOrganizations = {
 		"cross_origin"
 	]
 };
-({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], { ...buildsImage }, {
+({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], IngestEvidenceKindSchema.optional(), { ...buildsImage }, {
 	...repositoryParams,
 	...buildsImage.params
-}, { ...buildsReview }, inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), inRepository(sessionGet, "repos.session.get"), inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, { ...signInOrganizations }, LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(forkPreviewSettingsGet, "repos.repository.forkPreviews.get"), inRepository(forkPreviewSettingsPut, "repos.repository.forkPreviews.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
+}, { ...buildsReview }, inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), { ...sessionGet }, inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, { ...signInOrganizations }, strictObject({
+	organization_id: string().min(1).max(256),
+	slug: string().min(1).max(100),
+	confirmation: string().min(1).max(4096)
+}), LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(forkPreviewSettingsGet, "repos.repository.forkPreviews.get"), inRepository(forkPreviewSettingsPut, "repos.repository.forkPreviews.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
 forkPreviewSettingsPut.body, repositoryAgentReviewsPut.body, repositoryCheckSettingsPut.body, suitesSettingsPut.body;
 // ../../packages/shared/src/capture-report.ts
 /** The same observations and replay identity in the local report and the repository's MCP response. */
