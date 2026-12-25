@@ -5945,7 +5945,7 @@ const AutoTopUpSetupSchema = object({
 	threshold: number$1().int().positive().max(1e7),
 	monthly_limit: AutoTopUpAmount
 });
-discriminatedUnion("action", [
+const AutoTopUpRequestSchema = discriminatedUnion("action", [
 	AutoTopUpSetupSchema.extend({ action: literal("enable") }),
 	object({ action: literal("disable") }),
 	object({
@@ -5953,7 +5953,7 @@ discriminatedUnion("action", [
 		consent_id: uuid()
 	})
 ]);
-object({ url: url().nullable() });
+const AutoTopUpResponseSchema = object({ url: url().nullable() });
 const AutoTopUpStatusSchema = discriminatedUnion("status", [AutoTopUpSetupSchema.extend({ status: _enum([
 	"setup",
 	"enabled",
@@ -6011,7 +6011,7 @@ const CreditLotSchema = object({
 	/** A purchase's pack, or a grant's reason. */
 	reason: string().nullable()
 });
-object({
+const BillingSummarySchema = object({
 	org: object({
 		id: string(),
 		slug: string(),
@@ -6069,18 +6069,19 @@ object({
 	/** The latest purchases, grants, reversals and expiries, newest first. */
 	entries: array(CreditEntrySchema)
 });
-object({
+const CheckoutAttemptRequestSchema = object({
 	pack: string().min(1).max(100),
 	/** Server-aligned Unix milliseconds, then a random UUID v4. */
 	attempt_id: string().regex(/^[0-9]{13}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
 });
-object({ url: url() });
-object({
+/** A Stripe-hosted page to send the browser to: Checkout, or the customer portal. */
+const RedirectSchema = object({ url: url() });
+const StripeEventSchema = object({
 	id: string().min(1),
 	type: string().min(1),
 	data: object({ object: record(string(), unknown()) })
 });
-object({
+const StripeReceiptSchema = object({
 	/** False for a redelivery of an event already applied. */
 	applied: boolean(),
 	event: string()
@@ -6370,7 +6371,7 @@ const GitHubContextSchema = object({
 	title_at: number$1().int().nonnegative().optional()
 });
 const ForkPreviewSettingsSchema = object({ allow_fork_previews: boolean() });
-strictObject({
+const ForkPreviewRequestSchema = strictObject({
 	repository: string().max(200).regex(/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/),
 	run: number$1().int().positive(),
 	attempt: number$1().int().positive(),
@@ -6380,8 +6381,8 @@ strictObject({
 	artifact: number$1().int().positive(),
 	proof: Sha256Schema
 });
-object({ token: string().regex(new RegExp(`^vtfork_[A-Za-z0-9._-]+$`)) });
-object({
+const ForkPreviewReceiptSchema = object({ token: string().regex(new RegExp(`^vtfork_[A-Za-z0-9._-]+$`)) });
+const CreateBuildSchema = object({
 	suite: SuiteSchema,
 	mode: _enum(["full", "subset"]).optional(),
 	allow_mass_removal: boolean().optional(),
@@ -6424,7 +6425,7 @@ object({
 	message: "allow_mass_removal is only available for full builds",
 	path: ["allow_mass_removal"]
 });
-object({ screenshots: array(ScreenshotEntrySchema.superRefine(({ width, height }, ctx) => {
+const RegisterShardSchema = object({ screenshots: array(ScreenshotEntrySchema.superRefine(({ width, height }, ctx) => {
 	if (width * height > LIMITS.maxPixels) ctx.addIssue({
 		code: "custom",
 		message: `${width}x${height} is over the ${LIMITS.maxPixels} pixel limit`
@@ -6584,13 +6585,13 @@ const ResolveAnnotationSchema = strictObject({
 	thread: uuid(),
 	resolved: boolean()
 });
-discriminatedUnion("kind", [
+const AnnotationActionSchema = discriminatedUnion("kind", [
 	StartAnnotationSchema.extend({ rect: RectSchema }),
 	ReplyAnnotationSchema,
 	ResolveAnnotationSchema
 ]);
 const CommentSession = { if_reviewer: ReviewerSubjectSchema };
-discriminatedUnion("kind", [
+const SessionAnnotationActionSchema = discriminatedUnion("kind", [
 	StartAnnotationSchema.extend(CommentSession),
 	ReplyAnnotationSchema.extend(CommentSession),
 	ResolveAnnotationSchema.extend(CommentSession)
@@ -6607,12 +6608,12 @@ const AnnotationsSchema = array(object({
 		created_at: number$1().int()
 	})).min(1)
 }));
-object({
+const AnnotationSummariesSchema = array(object({
 	name: ScreenshotNameSchema,
 	open: number$1().int().nonnegative(),
 	total: number$1().int().positive(),
 	thread: uuid().nullable()
-});
+}));
 const MAX_DECISIONS_PER_REVIEW = 1e3;
 const ReviewDecisionSchema = object({
 	name: ScreenshotNameSchema,
@@ -6648,11 +6649,13 @@ const ReviewRequestSchema = object({
 	if: { required: ["if_review_revision"] },
 	else: { properties: { decisions: { minItems: 1 } } }
 });
-/** A browser edit also belongs to the signed-in account that produced it. */
-const SessionReviewRequestSchema = ReviewRequestSchema.safeExtend({
+/** Both pins are required on routes that protect the entire observed decision. */
+const SnapshotReviewRequestSchema = ReviewRequestSchema.safeExtend({
 	if_review_revision: ReviewRequestSchema.shape.if_review_revision.unwrap(),
 	if_decision_snapshot: string().min(1).max(200)
-}).safeExtend({
+});
+/** A browser edit also belongs to the signed-in account that produced it. */
+const SessionReviewRequestSchema = SnapshotReviewRequestSchema.safeExtend({
 	/** Fresh per browser batch. A read can confirm the commit after a lost response. */
 	operation_id: uuid().optional(),
 	if_reviewer: ReviewerSubjectSchema
@@ -6793,8 +6796,10 @@ const ScreenshotViewSchema = DecisionViewSchema.extend({
 	size_changed: boolean().optional(),
 	error: string().optional()
 });
-object({ names: array(ScreenshotNameSchema).min(1).max(32) }).extend({ preload: literal(true).optional() });
-object({
+const ImageRenewalRequestSchema = object({ names: array(ScreenshotNameSchema).min(1).max(32) });
+/** Match pending image hints only when the account lookup did not rotate the session. */
+const ImageLinksRequestSchema = ImageRenewalRequestSchema.extend({ preload: literal(true).optional() });
+const ImageRenewalSchema = object({
 	entries: array(ScreenshotViewSchema.pick({
 		name: true,
 		head: true,
@@ -6806,9 +6811,10 @@ object({
 		thumb_crop: true
 	})).min(1).max(32),
 	urls_expire_at: number$1().int().positive()
-}).pick({ entries: true });
+});
+const ImageLinksSchema = ImageRenewalSchema.pick({ entries: true });
 const summaryImage = ImageViewSchema.omit({ url: true }).nullable();
-object({
+const BuildSummarySchema = object({
 	build: BuildSchema,
 	entries: array(ScreenshotViewSchema.pick({
 		ai_analysis: true,
@@ -6858,7 +6864,8 @@ const ReviewCatalogEntrySchema = ScreenshotViewSchema.pick({
 	has_mask: boolean(),
 	capture_environment: CaptureEvidenceSchema.shape.environment
 });
-ScreenshotPageSchema.pick({
+/** Sparse decisions on a page of immutable renders. An absent name is undecided. */
+const ReviewDecisionPageSchema = ScreenshotPageSchema.pick({
 	/** The serving API supports authenticated download paths for catalog images. */
 	image_access: true,
 	build: true,
@@ -6874,7 +6881,8 @@ ScreenshotPageSchema.pick({
 		result: AiAnalysisSchema
 	})).optional(),
 	decisions: array(DecisionViewSchema)
-}).extend({ entries: array(ReviewCatalogEntrySchema) });
+});
+const ReviewCatalogPageSchema = ReviewDecisionPageSchema.extend({ entries: array(ReviewCatalogEntrySchema) });
 const ReviewResultSchema = object({
 	build: BuildSchema,
 	operation_id: uuid().optional(),
@@ -6882,7 +6890,7 @@ const ReviewResultSchema = object({
 	/** A session receipt pins the next batch to the decisions just written. */
 	decision_snapshot: string().min(1).optional()
 });
-ReviewResultSchema.required({ decision_snapshot: true });
+const SessionReviewResultSchema = ReviewResultSchema.required({ decision_snapshot: true });
 /** A pull request's latest build in one suite. */
 const SuiteSummarySchema = object({
 	suite: string(),
@@ -6971,7 +6979,7 @@ const OrgBuildRefSchema = object({
 	created_at: number$1().int(),
 	mode: BuildSchema.shape.mode
 });
-object({
+const OrgSummarySchema = object({
 	/** The usage-only read skips live repository activity. */
 	usage_only: literal(true).optional(),
 	org: object({
@@ -7041,7 +7049,7 @@ const OrgPullSchema = object({
 	/** When the last decision was made on fully reviewed latest builds. Returned for completed reviews. */
 	review_finished_at: number$1().int().optional()
 });
-object({
+const OrgPullPageSchema = object({
 	pulls: array(OrgPullSchema),
 	/** Confirms the inbox read considered only open pull requests. */
 	open_only: literal(true).optional(),
@@ -7049,7 +7057,8 @@ object({
 	next_cursor: string().nullable(),
 	/** Slugs of repositories whose pull requests couldn't be read just now: missing from this page. */
 	unavailable_repositories: array(string())
-}).extend({ pulls: array(OrgPullSchema.required({ review_finished_at: true })) });
+});
+OrgPullPageSchema.extend({ pulls: array(OrgPullSchema.required({ review_finished_at: true })) });
 /** Who a credential is, for the UI's header and links. */
 const SessionViewSchema = object({
 	org: object({
@@ -7164,7 +7173,7 @@ const AssignableRoleSchema = _enum([
 ]);
 const RoleSchema = _enum([...AssignableRoleSchema.options, "owner"]);
 const Id = string().min(1).max(128);
-object({
+const OrganizationMembersSchema = object({
 	mode: _enum([
 		"invite",
 		"directory",
@@ -7187,7 +7196,7 @@ object({
 		editable: boolean()
 	}))
 });
-discriminatedUnion("action", [
+const MembershipChangeSchema = discriminatedUnion("action", [
 	object({
 		action: literal("invite"),
 		email: email().max(254),
@@ -7212,7 +7221,7 @@ discriminatedUnion("action", [
 	})
 ]);
 const ApiKeyScopeSchema = _enum(["upload", "review"]);
-object({
+const CreateApiKeySchema = object({
 	name: string().trim().min(1).max(80),
 	repository: string().min(1).max(128),
 	scopes: array(ApiKeyScopeSchema).min(1).max(2)
@@ -7226,13 +7235,13 @@ const ApiKeySchema = object({
 	created_at: number$1().int(),
 	last_used_at: number$1().int().nullable()
 });
-object({ keys: array(ApiKeySchema) });
-object({
+const ApiKeysSchema = object({ keys: array(ApiKeySchema) });
+const CreatedApiKeySchema = object({
 	key: ApiKeySchema,
 	secret: string()
 });
 const ManagementResultSchema = object({ ok: literal(true) });
-object({ reviewers: array(object({
+const RepositoryReviewersSchema = object({ reviewers: array(object({
 	id: uuid(),
 	login: string(),
 	github_id: string(),
@@ -7246,7 +7255,7 @@ const ReviewerBindingSchema = object({
 });
 const ReviewerLookupSchema = object({ login: string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/) });
 const ReviewerIdentitySchema = object({ github_id: string().regex(/^[1-9][0-9]{0,19}$/) });
-discriminatedUnion("action", [ReviewerLookupSchema.extend({
+const ReviewerChangeSchema = discriminatedUnion("action", [ReviewerLookupSchema.extend({
 	...ReviewerIdentitySchema.shape,
 	action: literal("invite"),
 	id: uuid(),
@@ -7318,17 +7327,19 @@ const InstallationViewSchema = object({
 	}),
 	free_allowance: _enum(FREE_ALLOWANCE_STATES)
 });
-union([object({ org: OrgSlugSchema }), object({ new_org: object({
+/** Link to one of the person's organizations, or make a new one (they own it). */
+const LinkInstallationSchema = union([object({ org: OrgSlugSchema }), object({ new_org: object({
 	slug: OrgSlugSchema,
 	name: string().trim().min(1).max(100)
 }) })]);
-object({
+const LinkResultSchema = object({
 	installation: InstallationViewSchema,
 	/** `claimed` the first time an account, installation and organization link; otherwise `unavailable`. */
 	free_allowance: _enum(["claimed", "unavailable"])
 });
-record(string(), unknown());
-object({
+/** A webhook delivery GitHub sent, as received. Its body is whatever GitHub sent. */
+const WebhookPayloadSchema = record(string(), unknown());
+const WebhookReceiptSchema = object({
 	/** False for events the service doesn't act on; they are acknowledged and dropped. */
 	queued: boolean(),
 	delivery: string()
@@ -7347,7 +7358,7 @@ const GitHubCallSchema = object({
 	/** The id of the check run or comment it created or updated. */
 	id: number$1().int().nullable()
 });
-object({ repositories: array(object({
+const GitHubLogSchema = object({ repositories: array(object({
 	org: string(),
 	repo: string(),
 	full_name: string(),
@@ -7408,7 +7419,7 @@ const RenderSchema = object({
 		height: number$1().int().positive()
 	})
 });
-object({
+const RenderComparisonSchema = object({
 	images: array(RenderSchema).min(1).max(RENDER_LIMITS.imagesPerCall),
 	unavailable: array(object({
 		view: _enum([
@@ -7455,7 +7466,7 @@ const SignInOrganizationsSchema = object({
 		name: string()
 	}))
 });
-object({ github_direct_fallback: boolean() });
+const SignInOptionsSchema = object({ github_direct_fallback: boolean() });
 const buildId = {
 	schema: string().regex(/^b_[0-9a-f]{32}$/, "a build id: b_ and 32 hex digits"),
 	description: "The build's id, `b_` and 32 hex digits.",
@@ -7464,7 +7475,14 @@ const buildId = {
 		message: (raw) => `no build ${raw} in this repository`
 	}
 };
-string().regex(/^(0|[1-9][0-9]{0,2})$/).transform(Number);
+const shard = {
+	schema: string().regex(/^(0|[1-9][0-9]{0,2})$/).transform(Number),
+	description: "The shard's index, from 0.",
+	invalid: {
+		code: "bad_shard",
+		message: () => "shard must be an integer"
+	}
+};
 const suite = {
 	schema: SuiteSchema,
 	description: "The suite's name.",
@@ -7490,7 +7508,7 @@ const lenientInteger = (description, check) => ({
 	description,
 	invalid: NEVER_INVALID
 });
-object({ ok: literal(true) });
+const HealthSchema = object({ ok: literal(true) });
 const BuildListSchema = array(BuildSchema);
 const IngestEvidenceKindSchema = _enum(["changed", "removed"]);
 const IngestEvidenceEntrySchema = ResultEntrySchema.pick({
@@ -7502,7 +7520,7 @@ const IngestEvidenceEntrySchema = ResultEntrySchema.pick({
 	size_changed: true,
 	error: true
 }).extend({ status: IngestEvidenceKindSchema });
-BuildSchema.omit({
+const IngestStatusSchema = BuildSchema.omit({
 	ai_findings: true,
 	ai_coverage: true,
 	review_revision: true
@@ -7510,15 +7528,15 @@ BuildSchema.omit({
 	entries: array(IngestEvidenceEntrySchema).max(10),
 	has_more: boolean()
 }).nullable().optional() });
-object({ 
+const RegisterResultSchema = object({ 
 /** The SHA-256 of every image the repository doesn't hold (docs/retention.md): upload these. */
 missing: array(Sha256Schema) });
-object({
+const UploadPackResultSchema = object({
 	/** False when every image in the pack was already stored (a retry). */
 	stored: boolean(),
 	images: number$1().int().positive()
 });
-object({
+const FinalizeResultSchema = object({
 	build: BuildSchema,
 	/**
 	* The page the build is reviewed on: its pull request's, or the build's own. Present when
@@ -7526,9 +7544,9 @@ object({
 	*/
 	review_url: url().optional()
 });
-object({ signed_out: literal(true) });
+const LogoutResultSchema = object({ signed_out: literal(true) });
 const BillingKindSchema = _enum(["self_serve", "enterprise"]);
-discriminatedUnion("status", [
+const OrganizationClosurePreviewSchema = discriminatedUnion("status", [
 	object({ status: literal("assistance_required") }),
 	object({ status: literal("sign_in_required") }),
 	object({
@@ -7540,7 +7558,8 @@ discriminatedUnion("status", [
 		confirmation: string()
 	})
 ]);
-object({
+/** The signed-in person: who they are, their organizations and roles, and each one's repositories. */
+const MeSchema = object({
 	/** The GitHub App for this environment, when configured. */
 	github_app_slug: string().optional(),
 	/** The upload origin when it is configured separately from the browser app. */
@@ -7577,7 +7596,7 @@ object({
 		}))
 	}))
 });
-object({
+const RepositorySetupSchema = object({
 	access_url: string().nullable(),
 	repositories: array(object({
 		slug: string(),
@@ -7609,7 +7628,7 @@ const repositoryParams = {
 		}
 	}
 };
-object({
+const DevRepositorySchema = object({
 	org: string().regex(/^[a-z0-9-]{1,40}$/),
 	/** "owner/name", as GitHub would report it. */
 	repo: string().regex(/^[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/),
@@ -7643,7 +7662,7 @@ object({
 		role: RoleSchema
 	})).max(20).default([])
 });
-object({
+const DevRepositoryCreatedSchema = object({
 	org_id: string(),
 	repo_id: string(),
 	github_repository_id: string(),
@@ -7651,18 +7670,32 @@ object({
 	/** The only place the token's secret ever appears. */
 	token: string()
 });
-object({ days: array(UsageDaySchema.refine((row) => {
+const installation = {
+	schema: GitHubIdSchema,
+	description: "The GitHub App installation's id, as GitHub's setup URL passes it.",
+	invalid: {
+		code: "installation_not_found",
+		message: (raw) => `no installation ${raw}`
+	}
+};
+/** Days of usage a dev organization is given, as if its repository had built on them (`just seed`). */
+const DevUsageSchema = object({ days: array(UsageDaySchema.refine((row) => {
 	const at = Date.parse(`${row.day}T00:00:00Z`);
 	return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === row.day;
 }, {
 	message: "not a calendar day",
 	path: ["day"]
 })).max(62).refine((days) => new Set(days.map((row) => row.day)).size === days.length, "days must be unique") });
-object({
+const DevResetResultSchema = object({
 	repositories: number$1().int().nonnegative(),
 	objects: number$1().int().nonnegative()
 });
 const readBuilds = { name: "builds:read" };
+const readComments = {
+	name: "builds:read",
+	browserOnly: true,
+	message: "Sign in to read comments."
+};
 const buildsList = {
 	id: "builds.list",
 	method: "GET",
@@ -8087,21 +8120,322 @@ const organizationParams = { org: {
 		message: (raw) => `no organization ${raw}`
 	}
 } };
+const membersManage = {
+	name: "members:manage",
+	fresh: true,
+	membershipUnavailable: "management_unavailable"
+};
+const apiKeysManage = {
+	name: "api-keys:manage",
+	fresh: true,
+	membershipUnavailable: "management_unavailable"
+};
+const billingManage = {
+	name: "billing:manage",
+	fresh: true,
+	membershipUnavailable: "billing_unavailable"
+};
+const orgsBilling = {
+	id: "orgs.billing",
+	method: "GET",
+	path: "/v1/orgs/{org}/billing",
+	summary: "An organization's billing: this month's screenshots against the free allowance, paid credits left, the packs for sale, and the latest purchases and grants.",
+	access: "session",
+	permission: null,
+	params: organizationParams,
+	response: BillingSummarySchema,
+	status: [200],
+	errors: ["organization_not_found"]
+};
+const orgsBillingCheckoutAttempt = {
+	id: "orgs.billing.checkoutAttempt",
+	method: "POST",
+	path: "/v1/orgs/{org}/billing/checkout-attempt",
+	summary: "Start or retry one Checkout attempt for a credit pack: a Stripe Checkout page to send the browser to. The credits arrive with Stripe's webhook once the payment succeeds. Owners and admins only.",
+	access: "session",
+	permission: billingManage,
+	params: organizationParams,
+	body: CheckoutAttemptRequestSchema,
+	response: RedirectSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"unknown_pack",
+		"checkout_attempt_expired",
+		"checkout_attempt_changed",
+		"checkout_attempt_pending",
+		"checkout_outcome_unknown",
+		"billing_unavailable"
+	]
+};
+const orgsBillingPortal = {
+	id: "orgs.billing.portal",
+	method: "POST",
+	path: "/v1/orgs/{org}/billing/portal",
+	summary: "Open the Stripe customer portal (receipts and saved cards) for an organization that has bought credits. Owners and admins only.",
+	access: "session",
+	permission: billingManage,
+	params: organizationParams,
+	response: RedirectSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"no_billing_customer",
+		"billing_unavailable"
+	]
+};
 const organizationManagementErrors = [
 	"organization_not_found",
 	"organization_suspended",
 	"forbidden",
 	"management_unavailable"
 ];
-[...organizationManagementErrors];
-[...organizationManagementErrors];
-ManagementResultSchema.extend({ already_granted_to: ReviewerIdentitySchema.shape.github_id.optional() }), [...organizationManagementErrors];
-[...organizationManagementErrors];
-({ ...organizationParams }), string().regex(/^tok[a-z0-9]+$/), [...organizationManagementErrors];
+const orgsMembers = {
+	id: "orgs.members",
+	method: "GET",
+	path: "/v1/orgs/{org}/members",
+	summary: "List an organization's managed members and outstanding invitations. Owners and admins only.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	response: OrganizationMembersSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsMembersChange = {
+	id: "orgs.members.change",
+	method: "POST",
+	path: "/v1/orgs/{org}/members",
+	summary: "Manage an organization's invitations, member roles, and access. Owners and admins only.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	body: MembershipChangeSchema,
+	response: ManagementResultSchema,
+	status: [200],
+	errors: [
+		...organizationManagementErrors,
+		"not_found",
+		"membership_conflict"
+	]
+};
+const orgsReviewers = {
+	id: "orgs.reviewers",
+	method: "GET",
+	path: "/v1/orgs/{org}/reviewers",
+	summary: "List external reviewers invited to individual repositories in this GitHub workspace.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	response: RepositoryReviewersSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsReviewersResolve = {
+	id: "orgs.reviewers.resolve",
+	method: "POST",
+	path: "/v1/orgs/{org}/reviewers/resolve",
+	summary: "Resolve a personal GitHub username before starting an invitation. Does not grant access.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	body: ReviewerLookupSchema,
+	response: ReviewerIdentitySchema,
+	status: [200],
+	errors: [...organizationManagementErrors, "not_found"]
+};
+const orgsReviewersChange = {
+	id: "orgs.reviewers.change",
+	method: "POST",
+	path: "/v1/orgs/{org}/reviewers",
+	summary: "Invite a GitHub account to review one repository or revoke an existing invitation. GitHub workspace admins only.",
+	access: "session",
+	permission: membersManage,
+	params: organizationParams,
+	body: ReviewerChangeSchema,
+	response: ManagementResultSchema.extend({ already_granted_to: ReviewerIdentitySchema.shape.github_id.optional() }),
+	status: [200],
+	errors: [
+		...organizationManagementErrors,
+		"not_found",
+		"membership_conflict"
+	]
+};
+const orgsApiKeys = {
+	id: "orgs.api-keys",
+	method: "GET",
+	path: "/v1/orgs/{org}/api-keys",
+	summary: "List active repository API keys without secrets. Owners and admins only.",
+	access: "session",
+	permission: apiKeysManage,
+	params: organizationParams,
+	response: ApiKeysSchema,
+	status: [200],
+	errors: organizationManagementErrors
+};
+const orgsApiKeysCreate = {
+	id: "orgs.api-keys.create",
+	method: "POST",
+	path: "/v1/orgs/{org}/api-keys",
+	summary: "Create a repository API key and return its secret once. Owners and admins only.",
+	access: "session",
+	permission: apiKeysManage,
+	params: organizationParams,
+	body: CreateApiKeySchema,
+	response: CreatedApiKeySchema,
+	status: [201],
+	errors: [
+		...organizationManagementErrors,
+		"repository_not_found",
+		"repository_disabled"
+	]
+};
+const orgsApiKeysRevoke = {
+	id: "orgs.api-keys.revoke",
+	method: "DELETE",
+	path: "/v1/orgs/{org}/api-keys/{key}",
+	summary: "Revoke a repository API key. Owners and admins only.",
+	access: "session",
+	permission: apiKeysManage,
+	params: {
+		...organizationParams,
+		key: {
+			schema: string().regex(/^tok[a-z0-9]+$/),
+			description: "API key identifier.",
+			invalid: {
+				code: "not_found",
+				message: () => "No such API key."
+			}
+		}
+	},
+	response: ManagementResultSchema,
+	status: [200],
+	errors: [...organizationManagementErrors, "not_found"]
+};
+const orgsSsoPortal = {
+	id: "orgs.sso.portal",
+	method: "POST",
+	path: "/v1/orgs/{org}/sso/portal",
+	summary: "Open WorkOS SSO setup for a linked Enterprise organization. Owners and admins only.",
+	access: "session",
+	permission: {
+		name: "sso:configure",
+		fresh: true,
+		membershipUnavailable: "sso_unavailable"
+	},
+	params: organizationParams,
+	response: RedirectSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"sso_unavailable"
+	]
+};
+const orgsBillingAutoTopUp = {
+	id: "orgs.billing.auto-top-up",
+	method: "POST",
+	path: "/v1/orgs/{org}/billing/auto-top-up",
+	summary: "Set up a Stripe card, activate automatic top-up, or turn it off. Owners and admins only.",
+	access: "session",
+	permission: billingManage,
+	params: organizationParams,
+	body: AutoTopUpRequestSchema,
+	response: AutoTopUpResponseSchema,
+	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"no_billing_customer",
+		"billing_unavailable",
+		"bad_request",
+		"top_up_enabled",
+		"top_up_setup_changed"
+	]
+};
 /** The inbox's position: the last pull request of the previous page. */
 const INBOX_CURSOR_PATTERN = /^(\d{1,15}):([\w-]{1,64}):([1-9]\d{0,9})$/;
-literal("true").optional();
-_enum(["true", "false"]).optional().transform((value) => value === "true"), _enum(["true", "false"]).optional().transform((value) => value === "true"), _enum(["true", "false"]).optional().transform((value) => value === "true"), SlugSchema.optional(), string().regex(INBOX_CURSOR_PATTERN).optional(), lenientInteger("Pull requests per page, 1 to 50 (default 20).", (n) => n >= 1 && n <= 50);
+const orgsSummary = {
+	id: "orgs.summary",
+	method: "GET",
+	path: "/v1/orgs/{org}/summary",
+	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, the paid credit balance, pull requests awaiting review, and the last 31 days of screenshots and builds.",
+	access: "session",
+	permission: readBuilds,
+	params: organizationParams,
+	query: { usage_only: {
+		schema: literal("true").optional(),
+		description: "Return usage and credits without waiting on repository activity. The response marks live activity fields as unavailable with usage_only.",
+		invalid: {
+			code: "bad_request",
+			message: () => "usage_only must be true"
+		}
+	} },
+	response: OrgSummarySchema,
+	status: [200],
+	errors: [
+		"bad_request",
+		"organization_not_found",
+		"wrong_object"
+	]
+};
+const orgsPulls = {
+	id: "orgs.pulls",
+	method: "GET",
+	path: "/v1/orgs/{org}/pulls",
+	summary: "The organization's inbox: recent pull requests across its repositories, newest build first by default.",
+	access: "session",
+	permission: readBuilds,
+	params: organizationParams,
+	query: {
+		awaiting: {
+			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
+			description: "`true`: only pull requests whose latest build of some suite awaits review.",
+			invalid: {
+				code: "bad_request",
+				message: () => "awaiting is true or false"
+			}
+		},
+		accepted: {
+			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
+			description: "`true`: only accepted pull requests, whose latest builds are all accepted or passed, at least one accepted.",
+			invalid: {
+				code: "bad_request",
+				message: () => "accepted is true or false"
+			}
+		},
+		completed: {
+			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
+			description: "`true`: only fully decided reviews from the last 30 days, newest decision first. Use the same filters on every page.",
+			invalid: {
+				code: "bad_request",
+				message: () => "completed is true or false"
+			}
+		},
+		repo: {
+			schema: SlugSchema.optional(),
+			description: "Limit the list to a listed, enabled repository by its slug within this organization.",
+			invalid: {
+				code: "bad_request",
+				message: () => "repo must be a repository slug"
+			}
+		},
+		cursor: {
+			schema: string().regex(INBOX_CURSOR_PATTERN).optional(),
+			description: "`next_cursor` from the previous page.",
+			invalid: {
+				code: "bad_request",
+				message: () => "not a cursor this endpoint gave out"
+			}
+		},
+		limit: lenientInteger("Pull requests per page, 1 to 50 (default 20).", (n) => n >= 1 && n <= 50)
+	},
+	response: OrgPullPageSchema,
+	status: [200],
+	errors: ["organization_not_found", "wrong_object"]
+};
 /** The same endpoint under `/v1/repos/{org}/{repo}`, which a person's session can call. */
 function inRepository(endpoint, id) {
 	return {
@@ -8167,14 +8501,697 @@ const signInOrganizations = {
 		"cross_origin"
 	]
 };
-({ ...repositoryParams }), _enum(["review", "comparison"]).default("review"), `${annotations.path}`, annotations.access, annotations.params, annotations.status, [...annotations.errors], { ...annotations }, { ...annotationUpdate }, { ...annotationUpdate }, [...annotationUpdate.errors], IngestEvidenceKindSchema.optional(), { ...buildsImage }, {
-	...repositoryParams,
-	...buildsImage.params
-}, { ...buildsReview }, inRepository(buildsList, "repos.builds.list"), inRepository(buildsGet, "repos.builds.get"), inRepository(buildsResults, "repos.builds.results"), inRepository(buildsTests, "repos.builds.tests"), inRepository(buildsScreenshots, "repos.builds.screenshots"), inRepository(buildsImage, "repos.builds.image"), { ...inRepository(buildsScreenshots, "repos.builds.review-catalog") }, { ...inRepository(buildsScreenshots, "repos.builds.review-decisions") }, { ...repositoryParams }, { ...repositoryParams }, inRepository(buildsReview, "repos.builds.review"), { ...inRepository(buildsReview, "repos.builds.session-review") }, [...buildsReview.errors], { ...repositoryParams }, object({ queued: boolean() }), inRepository(buildsRender, "repos.builds.render"), { ...repositoryParams }, buildsRender.query.name, string().optional().transform((raw) => raw === "true"), { ...sessionGet }, inRepository(pullsList, "repos.pulls.list"), inRepository(pullsSearch, "repos.pulls.search"), inRepository(pullsGet, "repos.pulls.get"), inRepository(baselinesList, "repos.baselines.list"), LIMITS.maxRegistrationBytes, { ...signInOrganizations }, strictObject({
-	organization_id: string().min(1).max(256),
-	slug: string().min(1).max(100),
-	confirmation: string().min(1).max(4096)
-}), LIMITS.maxStripeWebhookBytes, LIMITS.maxGithubWebhookBytes, inRepository(suitesList, "repos.suites.list"), inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"), inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"), inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"), inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"), inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"), inRepository(forkPreviewSettingsGet, "repos.repository.forkPreviews.get"), inRepository(forkPreviewSettingsPut, "repos.repository.forkPreviews.put"), inRepository(suitesSettingsGet, "repos.suites.settings.get"), inRepository(suitesSettingsPut, "repos.suites.settings.put"), object({ days: number$1().int().nonnegative() });
+const currentEndpoints = {
+	"repos.builds.summary": {
+		id: "repos.builds.summary",
+		method: "GET",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/summary",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		summary: "Unsigned screenshot summaries in name order. Review includes changes, decisions, and region counts when available. Comparison includes unchanged rows and omits review details.",
+		query: { view: {
+			schema: _enum(["review", "comparison"]).default("review"),
+			description: "review (default) or comparison. Decision is always null for comparison.",
+			invalid: {
+				code: "bad_request",
+				message: () => "view must be review or comparison"
+			}
+		} },
+		response: BuildSummarySchema,
+		status: [200],
+		errors: ["results_not_ready", "build_not_found"]
+	},
+	"repos.annotations.summary": {
+		id: "repos.annotations.summary",
+		method: "GET",
+		path: `${annotations.path}/summary`,
+		access: annotations.access,
+		permission: readComments,
+		params: annotations.params,
+		summary: "Open and total thread counts by screenshot, with the thread id for single discussions. Signed-in repository members only.",
+		response: AnnotationSummariesSchema,
+		status: annotations.status,
+		errors: [...annotations.errors, "build_not_found"]
+	},
+	"repos.annotations.list": {
+		...annotations,
+		id: "repos.annotations.list",
+		permission: readComments,
+		method: "GET",
+		summary: "Discussion threads on one screenshot. Signed-in repository members only."
+	},
+	"repos.annotations.update": {
+		...annotationUpdate,
+		id: "repos.annotations.update",
+		summary: "Pin a comment, reply, resolve or reopen a thread. Reuse the comment id when retrying.",
+		body: AnnotationActionSchema
+	},
+	"repos.annotations.session-update": {
+		...annotationUpdate,
+		id: "repos.annotations.session-update",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/session/annotations",
+		summary: "Save a browser comment only if the signed-in user matches if_reviewer. A new thread may omit its location.",
+		body: SessionAnnotationActionSchema,
+		errors: [
+			...annotationUpdate.errors,
+			"session_changed",
+			"annotation_unavailable"
+		]
+	},
+	"health.get": {
+		id: "health.get",
+		method: "GET",
+		path: "/v1/health",
+		summary: "Liveness check.",
+		access: "public",
+		response: HealthSchema,
+		status: [200],
+		errors: []
+	},
+	"builds.create": {
+		id: "builds.create",
+		method: "POST",
+		path: "/v1/ingest/builds",
+		summary: "Create a build, or join the build its nonce already names.",
+		access: "upload",
+		body: CreateBuildSchema,
+		response: BuildSchema,
+		status: [201],
+		errors: [
+			"nonce_conflict",
+			"pr_mismatch",
+			"ref_mismatch",
+			"credits_exhausted",
+			"organization_suspended",
+			"intake_paused",
+			"too_many_pending_builds",
+			"registration_unavailable",
+			"invalid"
+		]
+	},
+	"builds.forkPreview.authorize": {
+		id: "builds.forkPreview.authorize",
+		method: "POST",
+		path: "/v1/ingest/fork-preview-grants",
+		summary: "Request a short-lived credential for a fork PR preview in an active GitHub Actions run.",
+		access: "public",
+		body: ForkPreviewRequestSchema,
+		jsonBodyLimit: 2048,
+		response: ForkPreviewReceiptSchema,
+		status: [200],
+		errors: [
+			"fork_previews_off",
+			"fork_proof_pending",
+			"forbidden",
+			"github_unavailable",
+			"request_rate_limited"
+		]
+	},
+	"builds.list": buildsList,
+	"ingest.builds.status": {
+		id: "ingest.builds.status",
+		method: "GET",
+		path: "/v1/ingest/builds/{id}/status",
+		summary: "Upload status for one authorized build, with optional bounded change evidence and no image access.",
+		access: "upload",
+		params: { id: buildId },
+		query: { evidence: {
+			schema: IngestEvidenceKindSchema.optional(),
+			description: "First changed or removed names in the published comparison for CI reporting.",
+			invalid: {
+				code: "bad_request",
+				message: () => "evidence must be changed or removed"
+			}
+		} },
+		response: IngestStatusSchema,
+		status: [200],
+		errors: [
+			"pr_mismatch",
+			"ref_mismatch",
+			"build_not_found"
+		]
+	},
+	"builds.get": {
+		...buildsGet,
+		summary: "One build for older clients. GitHub Actions OIDC can poll its own pull request or ref.",
+		oidc: true
+	},
+	"builds.results": buildsResults,
+	"builds.tests": buildsTests,
+	"builds.screenshots": buildsScreenshots,
+	"builds.image": buildsImage,
+	"images.preload": {
+		...buildsImage,
+		id: "images.preload",
+		path: "/v1/preload/{org}/{repo}/builds/{id}/images/{sha256}",
+		summary: "Read a published PNG without refreshing or clearing the browser session.",
+		params: {
+			...repositoryParams,
+			...buildsImage.params
+		}
+	},
+	"builds.review": buildsReview,
+	"builds.review-if-current": {
+		...buildsReview,
+		id: "builds.review-if-current",
+		path: "/v1/builds/{id}/review-if-current",
+		summary: "Save decisions only if both the review revision and the decision snapshot from the screenshot page still match. Use both values returned by the write for the next batch.",
+		body: SnapshotReviewRequestSchema,
+		response: SessionReviewResultSchema
+	},
+	"session.get": sessionGet,
+	"pulls.list": pullsList,
+	"pulls.search": pullsSearch,
+	"pulls.get": pullsGet,
+	"repos.builds.list": inRepository(buildsList, "repos.builds.list"),
+	"repos.builds.get": inRepository(buildsGet, "repos.builds.get"),
+	"repos.builds.results": inRepository(buildsResults, "repos.builds.results"),
+	"repos.builds.tests": inRepository(buildsTests, "repos.builds.tests"),
+	"repos.builds.screenshots": inRepository(buildsScreenshots, "repos.builds.screenshots"),
+	"repos.builds.image": inRepository(buildsImage, "repos.builds.image"),
+	"repos.builds.review-catalog": {
+		...inRepository(buildsScreenshots, "repos.builds.review-catalog"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/review-catalog",
+		summary: "Review metadata and a separate decision snapshot for one page, without signed image URLs.",
+		response: ReviewCatalogPageSchema,
+		errors: ["results_not_ready"]
+	},
+	"repos.builds.review-decisions": {
+		...inRepository(buildsScreenshots, "repos.builds.review-decisions"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/review-decisions",
+		summary: "Refresh current decisions for a page of a previously loaded review catalog.",
+		response: ReviewDecisionPageSchema,
+		errors: ["results_not_ready"]
+	},
+	"repos.builds.image-urls": {
+		id: "repos.builds.image-urls",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/image-urls",
+		summary: "Renew signed image URLs for a visible window of screenshot names. Returns each requested name once.",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		body: ImageRenewalRequestSchema,
+		response: ImageRenewalSchema,
+		status: [200],
+		errors: [
+			"results_not_ready",
+			"screenshot_not_found",
+			"images_unavailable"
+		]
+	},
+	"repos.builds.image-links": {
+		id: "repos.builds.image-links",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/image-links",
+		summary: "Authenticated image links for a visible window of screenshots.",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		body: ImageLinksRequestSchema,
+		response: ImageLinksSchema,
+		status: [200],
+		errors: ["results_not_ready", "screenshot_not_found"]
+	},
+	"repos.builds.review": inRepository(buildsReview, "repos.builds.review"),
+	"repos.builds.session-review": {
+		...inRepository(buildsReview, "repos.builds.session-review"),
+		path: "/v1/repos/{org}/{repo}/builds/{id}/session/review",
+		summary: "Save a browser review only if the signed-in user matches if_reviewer (user:<id>) and both if_review_revision and if_decision_snapshot are current. An empty batch advances only the revision. Supply a fresh operation_id (UUID) for each batch to verify a lost response via last_operation_id on a fresh decision read. A repeated write at a consumed revision is stale.",
+		access: "session",
+		permission: {
+			name: "reviews:decide",
+			browserOnly: true
+		},
+		body: SessionReviewRequestSchema,
+		response: SessionReviewResultSchema,
+		errors: [
+			...buildsReview.errors,
+			"session_changed",
+			"repository_not_found",
+			"repository_disabled",
+			"auth_unavailable",
+			"wrong_object"
+		]
+	},
+	"repos.builds.github.replay": {
+		id: "repos.builds.github.replay",
+		method: "POST",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/github/replay",
+		summary: "Queue parked GitHub updates for a build as an owner or admin signed in from the browser.",
+		access: "session",
+		permission: {
+			name: "github:replay",
+			browserOnly: true
+		},
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		response: object({ queued: boolean() }),
+		status: [200],
+		errors: [
+			"build_not_found",
+			"wrong_object",
+			"repository_disabled",
+			"auth_unavailable",
+			"github_unavailable"
+		]
+	},
+	"builds.render": buildsRender,
+	"repos.builds.render": inRepository(buildsRender, "repos.builds.render"),
+	"repos.builds.render-comparison": {
+		id: "repos.builds.render-comparison",
+		method: "GET",
+		path: "/v1/repos/{org}/{repo}/builds/{id}/render-comparison",
+		summary: "Render the available before, after and mask images of one screenshot. Missing layers are reported separately.",
+		access: "credential",
+		permission: readBuilds,
+		params: {
+			...repositoryParams,
+			id: buildId
+		},
+		query: {
+			name: buildsRender.query.name,
+			originals: {
+				schema: string().optional().transform((raw) => raw === "true"),
+				description: "Prefer originals when the PNGs fit the comparison response budget.",
+				invalid: NEVER_INVALID
+			}
+		},
+		response: RenderComparisonSchema,
+		status: [200],
+		errors: [
+			"results_not_ready",
+			"screenshot_not_found",
+			"image_not_found",
+			"render_failed"
+		]
+	},
+	"ui.repos.get": {
+		...sessionGet,
+		id: "ui.repos.get",
+		path: "/ui-api/repos/{org}/{repo}",
+		summary: "The signed-in person's access to the named repository.",
+		params: repositoryParams
+	},
+	"repos.pulls.list": inRepository(pullsList, "repos.pulls.list"),
+	"repos.pulls.search": inRepository(pullsSearch, "repos.pulls.search"),
+	"repos.pulls.get": inRepository(pullsGet, "repos.pulls.get"),
+	"baselines.list": baselinesList,
+	"repos.baselines.list": inRepository(baselinesList, "repos.baselines.list"),
+	"shards.register": {
+		id: "shards.register",
+		method: "PUT",
+		path: "/v1/ingest/builds/{id}/shards/{shard}/manifest",
+		summary: "Register a shard's screenshots; the response lists the images still to upload.",
+		access: "upload",
+		params: {
+			id: buildId,
+			shard
+		},
+		body: RegisterShardSchema,
+		jsonBodyLimit: LIMITS.maxRegistrationBytes,
+		response: RegisterResultSchema,
+		status: [200],
+		errors: [
+			"build_not_found",
+			"build_closed",
+			"shard_finalized",
+			"shard_inherited",
+			"too_many_screenshots",
+			"nonce_conflict",
+			"manifest_budget_exceeded",
+			"credits_exhausted",
+			"registration_unavailable",
+			"pr_mismatch",
+			"ref_mismatch"
+		]
+	},
+	"packs.upload": {
+		id: "packs.upload",
+		method: "POST",
+		path: "/v1/ingest/builds/{id}/packs",
+		summary: "Upload a length-prefixed JSON manifest and its PNGs. Each PNG is verified by SHA-256 and stored separately.",
+		access: "upload",
+		params: { id: buildId },
+		upload: {
+			contentType: "application/octet-stream",
+			headers: { "x-pack-length": {
+				schema: string(),
+				description: "Exact pack size in bytes.",
+				invalid: {
+					code: "length_required",
+					message: () => "send the exact X-Pack-Length"
+				}
+			} }
+		},
+		response: UploadPackResultSchema,
+		status: [201, 200],
+		errors: [
+			"length_required",
+			"build_closed",
+			"bad_pack",
+			"build_upload_budget_exceeded",
+			"registration_required",
+			"pr_mismatch",
+			"ref_mismatch"
+		]
+	},
+	"shards.finalize": {
+		id: "shards.finalize",
+		method: "POST",
+		path: "/v1/ingest/builds/{id}/shards/{shard}/finalize",
+		summary: "Close a shard; when the last one closes, the build completes.",
+		access: "upload",
+		params: {
+			id: buildId,
+			shard
+		},
+		response: FinalizeResultSchema,
+		status: [200],
+		errors: [
+			"build_closed",
+			"shard_finalized",
+			"shard_not_registered",
+			"images_missing",
+			"nonce_conflict",
+			"pr_mismatch",
+			"ref_mismatch"
+		]
+	},
+	"auth.signInOptions": {
+		id: "auth.signInOptions",
+		method: "GET",
+		path: "/v1/auth/login/options",
+		access: "public",
+		summary: "Check whether native GitHub sign-in is offered alongside the default sign-in methods.",
+		response: SignInOptionsSchema,
+		status: [200],
+		errors: []
+	},
+	"auth.signInOrganizations": signInOrganizations,
+	"auth.signInTestOrganizations": {
+		...signInOrganizations,
+		id: "auth.signInTestOrganizations",
+		path: "/v1/auth/login-test/organization",
+		summary: "List organizations for a sign-in started on the former test page.",
+		errors: [
+			"login_expired",
+			"not_found",
+			"sign_in_unavailable",
+			"cross_origin"
+		]
+	},
+	"auth.logout": {
+		id: "auth.logout",
+		method: "POST",
+		path: "/v1/auth/logout",
+		summary: "Sign out: end the session at WorkOS and clear the session cookie.",
+		access: "public",
+		response: LogoutResultSchema,
+		status: [200],
+		errors: ["cross_origin", "session_changed"]
+	},
+	"me.close-organization": {
+		id: "me.close-organization",
+		method: "POST",
+		path: "/ui-api/me/close-organization",
+		summary: "Permanently close access to the confirmed personal workspace. Records are retained.",
+		access: "session",
+		permission: null,
+		body: strictObject({
+			organization_id: string().min(1).max(256),
+			slug: string().min(1).max(100),
+			confirmation: string().min(1).max(4096)
+		}),
+		response: ManagementResultSchema,
+		status: [200],
+		errors: [
+			"cross_origin",
+			"session_changed",
+			"forbidden",
+			"membership_conflict",
+			"management_unavailable"
+		]
+	},
+	"me.get": {
+		id: "me.get",
+		method: "GET",
+		path: "/ui-api/me",
+		summary: "The signed-in person, their organizations, roles and permissions, and each one's repositories.",
+		access: "session",
+		response: MeSchema,
+		status: [200],
+		errors: ["sign_in_unavailable"]
+	},
+	"stripe.webhook": {
+		id: "stripe.webhook",
+		method: "POST",
+		path: "/v1/stripe/webhook",
+		summary: "Stripe's webhook events. Signed with Stripe-Signature (HMAC-SHA256 of the timestamp and the raw body); applied once per event id.",
+		access: "public",
+		body: StripeEventSchema,
+		jsonBodyLimit: LIMITS.maxStripeWebhookBytes,
+		response: StripeReceiptSchema,
+		status: [200],
+		errors: [
+			"bad_stripe_signature",
+			"webhook_too_large",
+			"billing_unavailable",
+			"payment_not_recorded"
+		]
+	},
+	"github.webhooks": {
+		id: "github.webhooks",
+		method: "POST",
+		path: "/v1/github/webhooks",
+		summary: "GitHub's webhook deliveries. Signed with X-Hub-Signature-256 (HMAC-SHA256 of the raw body); queued under X-GitHub-Delivery and acknowledged at once.",
+		access: "public",
+		body: WebhookPayloadSchema,
+		jsonBodyLimit: LIMITS.maxGithubWebhookBytes,
+		response: WebhookReceiptSchema,
+		status: [202],
+		errors: [
+			"bad_webhook_signature",
+			"webhook_too_large",
+			"github_unavailable"
+		]
+	},
+	"github.installations.get": {
+		id: "github.installations.get",
+		method: "GET",
+		path: "/v1/github/installations/{installation}",
+		summary: "A GitHub App installation the signed-in person installed or owns: its account, repositories, and the organizations it can be linked to.",
+		access: "session",
+		params: { installation },
+		response: InstallationViewSchema,
+		status: [200],
+		errors: [
+			"github_identity_required",
+			"installation_not_found",
+			"installation_not_yours",
+			"github_unavailable",
+			"session_changed"
+		]
+	},
+	"github.installations.link": {
+		id: "github.installations.link",
+		method: "POST",
+		path: "/v1/github/installations/{installation}/link",
+		summary: "Link an installation to one of the person's organizations (or a new one), enrol its repositories, and claim the free allowance if this account, installation and organization never have.",
+		access: "session",
+		params: { installation },
+		body: LinkInstallationSchema,
+		response: LinkResultSchema,
+		status: [200],
+		errors: [
+			"github_identity_required",
+			"installation_not_found",
+			"installation_not_yours",
+			"installation_inactive",
+			"installation_linked",
+			"workos_signup_pending",
+			"github_unavailable",
+			"auth_unavailable",
+			"intake_paused",
+			"forbidden",
+			"organization_not_found",
+			"org_slug_taken"
+		]
+	},
+	"orgs.summary": orgsSummary,
+	"orgs.setup": {
+		id: "orgs.setup",
+		method: "GET",
+		path: "/v1/orgs/{org}/setup",
+		summary: "Enabled repositories visible to this person and when they last sent a build.",
+		access: "session",
+		permission: readBuilds,
+		params: organizationParams,
+		response: RepositorySetupSchema,
+		status: [200],
+		errors: ["organization_not_found"]
+	},
+	"orgs.pulls": orgsPulls,
+	"orgs.billing": orgsBilling,
+	"orgs.billing.checkoutAttempt": orgsBillingCheckoutAttempt,
+	"orgs.billing.portal": orgsBillingPortal,
+	"orgs.reviewers": orgsReviewers,
+	"orgs.reviewers.resolve": orgsReviewersResolve,
+	"orgs.reviewers.change": orgsReviewersChange,
+	"orgs.closure-preview": {
+		id: "orgs.closure-preview",
+		method: "GET",
+		path: "/v1/orgs/{org}/closure-preview",
+		summary: "Review an eligible personal workspace before closing access.",
+		access: "session",
+		permission: null,
+		params: organizationParams,
+		response: OrganizationClosurePreviewSchema,
+		status: [200],
+		errors: [
+			"organization_not_found",
+			"cross_origin",
+			"session_changed",
+			"forbidden",
+			"management_unavailable"
+		]
+	},
+	"orgs.members": orgsMembers,
+	"orgs.members.change": orgsMembersChange,
+	"orgs.api-keys": orgsApiKeys,
+	"orgs.api-keys.create": orgsApiKeysCreate,
+	"orgs.api-keys.revoke": orgsApiKeysRevoke,
+	"orgs.sso.portal": orgsSsoPortal,
+	"orgs.billing.auto-top-up": orgsBillingAutoTopUp,
+	"suites.list": suitesList,
+	"repos.suites.list": inRepository(suitesList, "repos.suites.list"),
+	"suites.agentReviews.put": repositoryAgentReviewsPut,
+	"repos.suites.agentReviews.put": inRepository(repositoryAgentReviewsPut, "repos.suites.agentReviews.put"),
+	"repos.repository.aiSettings.get": inRepository(repositoryAiSettingsGet, "repos.repository.aiSettings.get"),
+	"repos.repository.aiSettings.put": inRepository(repositoryAiSettingsPut, "repos.repository.aiSettings.put"),
+	"repository.checkSettings.get": repositoryCheckSettingsGet,
+	"repos.repository.checkSettings.get": inRepository(repositoryCheckSettingsGet, "repos.repository.checkSettings.get"),
+	"repository.checkSettings.put": repositoryCheckSettingsPut,
+	"repos.repository.checkSettings.put": inRepository(repositoryCheckSettingsPut, "repos.repository.checkSettings.put"),
+	"repository.forkPreviews.get": forkPreviewSettingsGet,
+	"repos.repository.forkPreviews.get": inRepository(forkPreviewSettingsGet, "repos.repository.forkPreviews.get"),
+	"repository.forkPreviews.put": forkPreviewSettingsPut,
+	"repos.repository.forkPreviews.put": inRepository(forkPreviewSettingsPut, "repos.repository.forkPreviews.put"),
+	"suites.settings.get": suitesSettingsGet,
+	"repos.suites.settings.get": inRepository(suitesSettingsGet, "repos.suites.settings.get"),
+	"suites.settings.put": suitesSettingsPut,
+	"repos.suites.settings.put": inRepository(suitesSettingsPut, "repos.suites.settings.put"),
+	"dev.repositories.create": {
+		id: "dev.repositories.create",
+		method: "POST",
+		path: "/v1/dev/repositories",
+		summary: "Create (or reuse) an organization and repository, and issue a new API token for it.",
+		access: "public",
+		body: DevRepositorySchema,
+		response: DevRepositoryCreatedSchema,
+		status: [201],
+		errors: [],
+		dev: true
+	},
+	"dev.repository.agentReviews.put": {
+		id: "dev.repository.agentReviews.put",
+		method: "PUT",
+		path: "/v1/dev/settings/agent-reviews",
+		summary: "Change the repository agent review policy in local development with an API token.",
+		access: "review",
+		body: RepositoryAgentReviewsUpdateSchema,
+		response: RepositoryAgentReviewsSchema,
+		status: [200],
+		errors: ["all_suites_confirmation_required"],
+		dev: true
+	},
+	"dev.suites.settings.put": {
+		id: "dev.suites.settings.put",
+		method: "PUT",
+		path: "/v1/dev/suites/{suite}/settings",
+		summary: "Change a suite's comparison settings for a local repository with an API token.",
+		access: "review",
+		params: { suite },
+		body: SuiteSettingsPatchSchema,
+		response: SuiteSettingsSchema,
+		status: [200],
+		errors: [],
+		dev: true
+	},
+	"dev.builds.expire": {
+		id: "dev.builds.expire",
+		method: "POST",
+		path: "/v1/dev/builds/{id}/expire",
+		summary: "Expire a pending build now, as the finalize deadline would.",
+		access: "upload",
+		params: { id: buildId },
+		response: BuildSchema,
+		status: [200],
+		errors: ["build_closed"],
+		dev: true
+	},
+	"dev.usage.put": {
+		id: "dev.usage.put",
+		method: "PUT",
+		path: "/v1/dev/usage",
+		summary: "Record days of usage for the token's repository before today, as if it had built on them, so the overview has a history.",
+		access: "upload",
+		body: DevUsageSchema,
+		response: object({ days: number$1().int().nonnegative() }),
+		status: [200],
+		errors: [],
+		dev: true
+	},
+	"dev.github.log": {
+		id: "dev.github.log",
+		method: "GET",
+		path: "/v1/dev/github/log",
+		summary: "Every call the recording fake GitHub received, per repository (GITHUB_MODE=fake).",
+		access: "public",
+		response: GitHubLogSchema,
+		status: [200],
+		errors: [],
+		dev: true
+	},
+	"dev.reset": {
+		id: "dev.reset",
+		method: "POST",
+		path: "/v1/dev/reset",
+		summary: "Delete every organization, repository, build and stored object.",
+		access: "public",
+		response: DevResetResultSchema,
+		status: [200],
+		errors: [
+			"intake_paused",
+			"management_unavailable",
+			"wrong_object"
+		],
+		dev: true
+	}
+};
+/** Previous upload wire URLs for already-installed clients. New clients use /v1/ingest. */
+function previousUpload(endpoint, id, method, path) {
+	return {
+		...endpoint,
+		id,
+		path,
+		method,
+		internal: true
+	};
+}
+({ ...currentEndpoints }), previousUpload(currentEndpoints["builds.create"], "legacy.ingest.create", "POST", "/v1/builds"), previousUpload(currentEndpoints["builds.forkPreview.authorize"], "legacy.ingest.fork-preview", "POST", "/v1/builds/fork-previews"), previousUpload(currentEndpoints["shards.register"], "legacy.ingest.register", "POST", "/v1/builds/{id}/shards/{shard}"), previousUpload(currentEndpoints["packs.upload"], "legacy.ingest.pack", "PUT", "/v1/builds/{id}/packs"), previousUpload(currentEndpoints["shards.finalize"], "legacy.ingest.finalize", "POST", "/v1/builds/{id}/shards/{shard}/finalize");
 forkPreviewSettingsPut.body, repositoryAgentReviewsPut.body, repositoryCheckSettingsPut.body, suitesSettingsPut.body;
 // ../../packages/shared/src/capture-report.ts
 /** The same observations and replay identity in the local report and the repository's MCP response. */
