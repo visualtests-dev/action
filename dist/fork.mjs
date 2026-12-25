@@ -7516,6 +7516,15 @@ const OrganizationClosurePreviewSchema = discriminatedUnion("status", [
 		confirmation: string()
 	})
 ]);
+const OrganizationDeparturePreviewSchema = discriminatedUnion("status", [
+	object({ status: literal("assistance_required") }),
+	object({ status: literal("sign_in_required") }),
+	object({
+		status: literal("eligible"),
+		organization_id: string(),
+		confirmation: string()
+	})
+]);
 /** The signed-in person: who they are, their organizations and roles, and each one's repositories. */
 const MeSchema = object({
 	/** The GitHub App for this environment, when configured. */
@@ -8882,6 +8891,25 @@ const currentEndpoints = {
 		status: [200],
 		errors: ["cross_origin", "session_changed"]
 	},
+	"me.leave": {
+		id: "me.leave",
+		method: "POST",
+		path: "/ui-api/me/leave",
+		summary: "Remove the signed-in person's reviewed workspace grant.",
+		access: "session",
+		body: strictObject({
+			organization_id: string().min(1).max(256),
+			confirmation: string().min(1).max(4096)
+		}),
+		response: ManagementResultSchema,
+		status: [200],
+		errors: [
+			"cross_origin",
+			"session_changed",
+			"membership_conflict",
+			"management_unavailable"
+		]
+	},
 	"me.close-organization": {
 		id: "me.close-organization",
 		method: "POST",
@@ -9009,6 +9037,24 @@ const currentEndpoints = {
 	"orgs.reviewers": orgsReviewers,
 	"orgs.reviewers.resolve": orgsReviewersResolve,
 	"orgs.reviewers.change": orgsReviewersChange,
+	"orgs.departure-preview": {
+		id: "orgs.departure-preview",
+		method: "GET",
+		path: "/v1/orgs/{org}/departure-preview",
+		summary: "Review whether the signed-in person can leave this workspace.",
+		access: "session",
+		permission: null,
+		params: organizationParams,
+		response: OrganizationDeparturePreviewSchema,
+		status: [200],
+		errors: [
+			"organization_not_found",
+			"cross_origin",
+			"session_changed",
+			"forbidden",
+			"management_unavailable"
+		]
+	},
 	"orgs.closure-preview": {
 		id: "orgs.closure-preview",
 		method: "GET",
@@ -10956,7 +11002,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.687f9ff6ce2c9c13818a56e5eece121e4a830e5c", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.5f14a25c785e8a098b889efc31d42d78cb444417", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
