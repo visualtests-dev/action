@@ -7282,7 +7282,7 @@ const InstallationViewSchema = object({
 	}),
 	free_allowance: _enum(FREE_ALLOWANCE_STATES)
 });
-/** Link to one of the person's organizations, or make a new one (they own it). */
+/** Link to an existing organization, or create one with the defaults returned by the service. */
 const LinkInstallationSchema = union([object({ org: OrgSlugSchema }), object({ new_org: object({
 	slug: OrgSlugSchema,
 	name: string().trim().min(1).max(100)
@@ -10732,7 +10732,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.5f14a25c785e8a098b889efc31d42d78cb444417", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.273696d631c8ba00d305e9ec1b20c93b3a05c645", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),

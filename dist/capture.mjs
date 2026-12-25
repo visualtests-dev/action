@@ -7327,7 +7327,7 @@ const InstallationViewSchema = object({
 	}),
 	free_allowance: _enum(FREE_ALLOWANCE_STATES)
 });
-/** Link to one of the person's organizations, or make a new one (they own it). */
+/** Link to an existing organization, or create one with the defaults returned by the service. */
 const LinkInstallationSchema = union([object({ org: OrgSlugSchema }), object({ new_org: object({
 	slug: OrgSlugSchema,
 	name: string().trim().min(1).max(100)
