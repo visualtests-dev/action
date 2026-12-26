@@ -5873,7 +5873,7 @@ const AutoTopUpSetupSchema = object({
 	threshold: number$1().int().positive().max(1e7),
 	monthly_limit: AutoTopUpAmount
 });
-const AutoTopUpRequestSchema = discriminatedUnion("action", [
+discriminatedUnion("action", [
 	AutoTopUpSetupSchema.extend({ action: literal("enable") }),
 	object({ action: literal("disable") }),
 	object({
@@ -5881,7 +5881,6 @@ const AutoTopUpRequestSchema = discriminatedUnion("action", [
 		consent_id: uuid()
 	})
 ]);
-const AutoTopUpResponseSchema = object({ url: url().nullable() });
 const AutoTopUpStatusSchema = discriminatedUnion("status", [AutoTopUpSetupSchema.extend({ status: _enum([
 	"setup",
 	"enabled",
@@ -7010,6 +7009,23 @@ const OrgSummarySchema = object({
 	*/
 	last_build: OrgBuildRefSchema.nullable()
 });
+/** Usage reads the ledger and daily rollups. It never fans out to repository objects. */
+const OrgUsageSchema = OrgSummarySchema.pick({
+	org: true,
+	repositories: true,
+	month: true,
+	all_time: true,
+	free: true,
+	credit_balance: true,
+	daily: true
+});
+/** Live activity confirms new uploads before their counters are copied to the ledger. */
+const OrgActivitySchema = OrgSummarySchema.pick({
+	has_screenshot_history: true,
+	pulls_awaiting_review: true,
+	unavailable_repositories: true,
+	last_build: true
+});
 /** One pull request in the organization's inbox. */
 const OrgPullSchema = object({
 	repo: OrgRepoRefSchema,
@@ -7048,6 +7064,17 @@ const OrgPullPageSchema = object({
 	/** Slugs of repositories whose pull requests couldn't be read just now: missing from this page. */
 	unavailable_repositories: array(string())
 });
+const OrganizationInboxViews = [
+	"recent",
+	"awaiting",
+	"accepted",
+	"completed"
+];
+const OrganizationInboxSchema = OrgPullPageSchema.omit({
+	pulls: true,
+	open_only: true
+}).extend({ items: array(OrgPullSchema) });
+OrganizationInboxSchema.extend({ items: array(OrgPullSchema.required({ review_finished_at: true })) });
 OrgPullPageSchema.extend({ pulls: array(OrgPullSchema.required({ review_finished_at: true })) });
 /** Who a credential is, for the UI's header and links. */
 const SessionViewSchema = object({
@@ -7176,7 +7203,7 @@ const OrganizationMembersSchema = object({
 		editable: boolean()
 	}))
 });
-const MembershipChangeSchema = discriminatedUnion("action", [
+discriminatedUnion("action", [
 	object({
 		action: literal("invite"),
 		email: email().max(254),
@@ -7235,7 +7262,7 @@ const ReviewerBindingSchema = object({
 });
 const ReviewerLookupSchema = object({ login: string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/) });
 const ReviewerIdentitySchema = object({ github_id: string().regex(/^[1-9][0-9]{0,19}$/) });
-const ReviewerChangeSchema = discriminatedUnion("action", [ReviewerLookupSchema.extend({
+discriminatedUnion("action", [ReviewerLookupSchema.extend({
 	...ReviewerIdentitySchema.shape,
 	action: literal("invite"),
 	id: uuid(),
@@ -8097,7 +8124,7 @@ const suitesSettingsPut = {
 	status: [200],
 	errors: ["session_changed"]
 };
-/** `/v1/orgs/{org}`: an organization the signed-in person isn't a member of is answered as if it didn't exist. */
+/** `/ui-api/orgs/{org}`: an organization the signed-in person isn't a member of is answered as if it didn't exist. */
 const organizationParams = { org: {
 	schema: SlugSchema,
 	description: "The organization's slug.",
@@ -8124,7 +8151,7 @@ const billingManage = {
 const orgsBilling = {
 	id: "orgs.billing",
 	method: "GET",
-	path: "/v1/orgs/{org}/billing",
+	path: "/ui-api/orgs/{org}/billing",
 	summary: "An organization's billing: this month's screenshots against the free allowance, paid credits left, the packs for sale, and the latest purchases and grants.",
 	access: "session",
 	permission: null,
@@ -8136,7 +8163,7 @@ const orgsBilling = {
 const orgsBillingCheckoutAttempt = {
 	id: "orgs.billing.checkoutAttempt",
 	method: "POST",
-	path: "/v1/orgs/{org}/billing/checkout-attempt",
+	path: "/ui-api/orgs/{org}/billing/checkout-sessions",
 	summary: "Start or retry one Checkout attempt for a credit pack: a Stripe Checkout page to send the browser to. The credits arrive with Stripe's webhook once the payment succeeds. Owners and admins only.",
 	access: "session",
 	permission: billingManage,
@@ -8158,7 +8185,7 @@ const orgsBillingCheckoutAttempt = {
 const orgsBillingPortal = {
 	id: "orgs.billing.portal",
 	method: "POST",
-	path: "/v1/orgs/{org}/billing/portal",
+	path: "/ui-api/orgs/{org}/billing/portal-sessions",
 	summary: "Open the Stripe customer portal (receipts and saved cards) for an organization that has bought credits. Owners and admins only.",
 	access: "session",
 	permission: billingManage,
@@ -8181,36 +8208,92 @@ const organizationManagementErrors = [
 const orgsMembers = {
 	id: "orgs.members",
 	method: "GET",
-	path: "/v1/orgs/{org}/members",
-	summary: "List an organization's managed members and outstanding invitations. Owners and admins only.",
+	path: "/ui-api/orgs/{org}/members",
+	summary: "List an organization's managed members. Owners and admins only.",
 	access: "session",
 	permission: membersManage,
 	params: organizationParams,
-	response: OrganizationMembersSchema,
+	response: OrganizationMembersSchema.omit({ invitations: true }),
 	status: [200],
 	errors: organizationManagementErrors
 };
-const orgsMembersChange = {
-	id: "orgs.members.change",
+const membershipErrors = [
+	...organizationManagementErrors,
+	"not_found",
+	"membership_conflict"
+];
+const memberId = {
+	schema: string().min(1).max(128),
+	description: "Membership identifier for this organization.",
+	invalid: {
+		code: "not_found",
+		message: () => "No such member or invitation."
+	}
+};
+const orgsInvitations = {
+	...orgsMembers,
+	id: "orgs.invitations",
+	path: "/ui-api/orgs/{org}/invitations",
+	summary: "List outstanding organization invitations.",
+	response: OrganizationMembersSchema.pick({
+		mode: true,
+		invitations: true
+	})
+};
+const orgsInvite = {
+	...orgsInvitations,
+	id: "orgs.invitations.create",
 	method: "POST",
-	path: "/v1/orgs/{org}/members",
-	summary: "Manage an organization's invitations, member roles, and access. Owners and admins only.",
-	access: "session",
-	permission: membersManage,
-	params: organizationParams,
-	body: MembershipChangeSchema,
+	summary: "Invite a person to an organization.",
+	body: object({
+		email: email().max(254),
+		role: AssignableRoleSchema
+	}),
 	response: ManagementResultSchema,
-	status: [200],
-	errors: [
-		...organizationManagementErrors,
-		"not_found",
-		"membership_conflict"
-	]
+	errors: membershipErrors
+};
+const orgsCancelInvitation = {
+	...orgsInvite,
+	id: "orgs.invitations.cancel",
+	method: "DELETE",
+	path: "/ui-api/orgs/{org}/invitations/{invitation}",
+	params: {
+		...organizationParams,
+		invitation: memberId
+	},
+	summary: "Cancel an organization invitation.",
+	body: void 0
+};
+const orgsResendInvitation = {
+	...orgsCancelInvitation,
+	id: "orgs.invitations.resend",
+	method: "POST",
+	path: "/ui-api/orgs/{org}/invitations/{invitation}/resend",
+	summary: "Resend a pending organization invitation."
+};
+const orgsChangeRole = {
+	...orgsInvite,
+	id: "orgs.members.role",
+	method: "PATCH",
+	path: "/ui-api/orgs/{org}/members/{member}",
+	params: {
+		...organizationParams,
+		member: memberId
+	},
+	summary: "Change a member's role in this organization.",
+	body: object({ role: AssignableRoleSchema })
+};
+const orgsRemoveMember = {
+	...orgsChangeRole,
+	id: "orgs.members.remove",
+	method: "DELETE",
+	summary: "Remove a member from this organization.",
+	body: void 0
 };
 const orgsReviewers = {
 	id: "orgs.reviewers",
 	method: "GET",
-	path: "/v1/orgs/{org}/reviewers",
+	path: "/ui-api/orgs/{org}/reviewer-grants",
 	summary: "List external reviewers invited to individual repositories in this GitHub workspace.",
 	access: "session",
 	permission: membersManage,
@@ -8222,7 +8305,7 @@ const orgsReviewers = {
 const orgsReviewersResolve = {
 	id: "orgs.reviewers.resolve",
 	method: "POST",
-	path: "/v1/orgs/{org}/reviewers/resolve",
+	path: "/ui-api/orgs/{org}/github-reviewer-lookups",
 	summary: "Resolve a personal GitHub username before starting an invitation. Does not grant access.",
 	access: "session",
 	permission: membersManage,
@@ -8232,27 +8315,52 @@ const orgsReviewersResolve = {
 	status: [200],
 	errors: [...organizationManagementErrors, "not_found"]
 };
-const orgsReviewersChange = {
-	id: "orgs.reviewers.change",
+const repositoryManagementParams = {
+	...organizationParams,
+	repo: repositoryParams.repo
+};
+const repoInviteReviewer = {
+	id: "repos.reviewers.invite",
 	method: "POST",
-	path: "/v1/orgs/{org}/reviewers",
-	summary: "Invite a GitHub account to review one repository or revoke an existing invitation. GitHub workspace admins only.",
+	path: "/ui-api/repos/{org}/{repo}/reviewer-grants",
+	summary: "Invite a resolved GitHub account to review this repository.",
 	access: "session",
 	permission: membersManage,
-	params: organizationParams,
-	body: ReviewerChangeSchema,
+	params: repositoryManagementParams,
+	body: ReviewerLookupSchema.extend({
+		...ReviewerIdentitySchema.shape,
+		id: uuid(),
+		repository_id: string().min(1).max(128),
+		reviewer_binding: ReviewerBindingSchema
+	}),
 	response: ManagementResultSchema.extend({ already_granted_to: ReviewerIdentitySchema.shape.github_id.optional() }),
 	status: [200],
-	errors: [
-		...organizationManagementErrors,
-		"not_found",
-		"membership_conflict"
-	]
+	errors: membershipErrors
+};
+const orgsRevokeReviewer = {
+	...orgsReviewers,
+	id: "orgs.reviewers.revoke",
+	method: "DELETE",
+	path: "/ui-api/orgs/{org}/reviewer-grants/{grant}",
+	summary: "Revoke a reviewer grant in this organization, including grants to repositories no longer visible.",
+	params: {
+		...organizationParams,
+		grant: {
+			schema: uuid(),
+			description: "Reviewer grant identifier.",
+			invalid: {
+				code: "not_found",
+				message: () => "No such reviewer grant."
+			}
+		}
+	},
+	response: ManagementResultSchema,
+	errors: membershipErrors
 };
 const orgsApiKeys = {
 	id: "orgs.api-keys",
 	method: "GET",
-	path: "/v1/orgs/{org}/api-keys",
+	path: "/ui-api/orgs/{org}/api-keys",
 	summary: "List active repository API keys without secrets. Owners and admins only.",
 	access: "session",
 	permission: apiKeysManage,
@@ -8262,14 +8370,14 @@ const orgsApiKeys = {
 	errors: organizationManagementErrors
 };
 const orgsApiKeysCreate = {
-	id: "orgs.api-keys.create",
+	id: "repos.api-keys.create",
 	method: "POST",
-	path: "/v1/orgs/{org}/api-keys",
+	path: "/ui-api/repos/{org}/{repo}/api-keys",
 	summary: "Create a repository API key and return its secret once. Owners and admins only.",
 	access: "session",
 	permission: apiKeysManage,
-	params: organizationParams,
-	body: CreateApiKeySchema,
+	params: repositoryManagementParams,
+	body: CreateApiKeySchema.omit({ repository: true }),
 	response: CreatedApiKeySchema,
 	status: [201],
 	errors: [
@@ -8281,7 +8389,7 @@ const orgsApiKeysCreate = {
 const orgsApiKeysRevoke = {
 	id: "orgs.api-keys.revoke",
 	method: "DELETE",
-	path: "/v1/orgs/{org}/api-keys/{key}",
+	path: "/ui-api/orgs/{org}/api-keys/{key}",
 	summary: "Revoke a repository API key. Owners and admins only.",
 	access: "session",
 	permission: apiKeysManage,
@@ -8303,7 +8411,7 @@ const orgsApiKeysRevoke = {
 const orgsSsoPortal = {
 	id: "orgs.sso.portal",
 	method: "POST",
-	path: "/v1/orgs/{org}/sso/portal",
+	path: "/ui-api/orgs/{org}/sso/portal-sessions",
 	summary: "Open WorkOS SSO setup for a linked Enterprise organization. Owners and admins only.",
 	access: "session",
 	permission: {
@@ -8322,82 +8430,77 @@ const orgsSsoPortal = {
 };
 const orgsBillingAutoTopUp = {
 	id: "orgs.billing.auto-top-up",
-	method: "POST",
-	path: "/v1/orgs/{org}/billing/auto-top-up",
-	summary: "Set up a Stripe card, activate automatic top-up, or turn it off. Owners and admins only.",
+	method: "PUT",
+	path: "/ui-api/orgs/{org}/billing/auto-top-up",
+	summary: "Activate verified automatic top-up settings or turn them off.",
 	access: "session",
 	permission: billingManage,
 	params: organizationParams,
-	body: AutoTopUpRequestSchema,
-	response: AutoTopUpResponseSchema,
+	body: discriminatedUnion("action", [object({ action: literal("disable") }), object({
+		action: literal("activate"),
+		consent_id: uuid()
+	})]),
+	response: ManagementResultSchema,
 	status: [200],
+	errors: [
+		"organization_not_found",
+		"forbidden",
+		"billing_unavailable",
+		"top_up_setup_changed"
+	]
+};
+const orgsPaymentSetup = {
+	...orgsBillingAutoTopUp,
+	id: "orgs.billing.payment-method-setup",
+	method: "POST",
+	path: "/ui-api/orgs/{org}/billing/payment-method-setup-sessions",
+	summary: "Create a provider session to collect a card for automatic top-up.",
+	body: AutoTopUpSetupSchema,
+	response: RedirectSchema,
 	errors: [
 		"organization_not_found",
 		"forbidden",
 		"no_billing_customer",
 		"billing_unavailable",
 		"bad_request",
-		"top_up_enabled",
-		"top_up_setup_changed"
+		"top_up_enabled"
 	]
 };
-/** The inbox's position: the last pull request of the previous page. */
-const INBOX_CURSOR_PATTERN = /^(\d{1,15}):([\w-]{1,64}):([1-9]\d{0,9})$/;
-const orgsSummary = {
-	id: "orgs.summary",
+const orgsUsage = {
+	id: "orgs.usage",
 	method: "GET",
-	path: "/v1/orgs/{org}/summary",
-	summary: "An organization at a glance: repositories, builds, screenshots and changes this month and all time, the free allowance, the paid credit balance, pull requests awaiting review, and the last 31 days of screenshots and builds.",
+	path: "/ui-api/orgs/{org}/usage",
+	summary: "Recorded organization usage and available credits without live repository reads.",
 	access: "session",
 	permission: readBuilds,
 	params: organizationParams,
-	query: { usage_only: {
-		schema: literal("true").optional(),
-		description: "Return usage and credits without waiting on repository activity. The response marks live activity fields as unavailable with usage_only.",
-		invalid: {
-			code: "bad_request",
-			message: () => "usage_only must be true"
-		}
-	} },
-	response: OrgSummarySchema,
+	response: OrgUsageSchema,
 	status: [200],
-	errors: [
-		"bad_request",
-		"organization_not_found",
-		"wrong_object"
-	]
+	errors: ["organization_not_found"]
+};
+const orgsActivity = {
+	...orgsUsage,
+	id: "orgs.activity",
+	path: "/ui-api/orgs/{org}/activity",
+	summary: "Live repository activity, including the newest build and first upload history.",
+	response: OrgActivitySchema,
+	errors: ["organization_not_found", "wrong_object"]
 };
 const orgsPulls = {
 	id: "orgs.pulls",
 	method: "GET",
-	path: "/v1/orgs/{org}/pulls",
-	summary: "The organization's inbox: recent pull requests across its repositories, newest build first by default.",
+	path: "/ui-api/orgs/{org}/review-inbox",
+	summary: "The organization's inbox: recent, awaiting, accepted, or completed pull requests.",
 	access: "session",
 	permission: readBuilds,
 	params: organizationParams,
 	query: {
-		awaiting: {
-			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
-			description: "`true`: only pull requests whose latest build of some suite awaits review.",
+		view: {
+			schema: _enum(OrganizationInboxViews).default("recent"),
+			description: "Choose one set of pull requests and its ordering.",
 			invalid: {
 				code: "bad_request",
-				message: () => "awaiting is true or false"
-			}
-		},
-		accepted: {
-			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
-			description: "`true`: only accepted pull requests, whose latest builds are all accepted or passed, at least one accepted.",
-			invalid: {
-				code: "bad_request",
-				message: () => "accepted is true or false"
-			}
-		},
-		completed: {
-			schema: _enum(["true", "false"]).optional().transform((value) => value === "true"),
-			description: "`true`: only fully decided reviews from the last 30 days, newest decision first. Use the same filters on every page.",
-			invalid: {
-				code: "bad_request",
-				message: () => "completed is true or false"
+				message: () => "Unknown review inbox view."
 			}
 		},
 		repo: {
@@ -8409,18 +8512,22 @@ const orgsPulls = {
 			}
 		},
 		cursor: {
-			schema: string().regex(INBOX_CURSOR_PATTERN).optional(),
-			description: "`next_cursor` from the previous page.",
+			schema: string().max(480).regex(/^[A-Za-z0-9_-]+$/).optional(),
+			description: "Opaque next_cursor returned for this organization, view and repository filter.",
 			invalid: {
 				code: "bad_request",
-				message: () => "not a cursor this endpoint gave out"
+				message: () => "Invalid review inbox cursor."
 			}
 		},
 		limit: lenientInteger("Pull requests per page, 1 to 50 (default 20).", (n) => n >= 1 && n <= 50)
 	},
-	response: OrgPullPageSchema,
+	response: OrganizationInboxSchema,
 	status: [200],
-	errors: ["organization_not_found", "wrong_object"]
+	errors: [
+		"bad_request",
+		"organization_not_found",
+		"wrong_object"
+	]
 };
 /** The same endpoint under `/v1/repos/{org}/{repo}`, which a person's session can call. */
 function inRepository(endpoint, id) {
@@ -8567,7 +8674,7 @@ const annotationUpdate = {
 const signInOrganizations = {
 	id: "auth.signInOrganizations",
 	method: "GET",
-	path: "/v1/auth/login/organization",
+	path: "/ui-api/sign-in/organization-choices",
 	summary: "List organizations offered for the current sign-in attempt.",
 	access: "public",
 	query: { attempt: queryString("The attempt named in the browser's organization picker URL.") },
@@ -9008,7 +9115,7 @@ const currentEndpoints = {
 	"auth.signInOptions": {
 		id: "auth.signInOptions",
 		method: "GET",
-		path: "/v1/auth/login/options",
+		path: "/ui-api/sign-in/options",
 		access: "public",
 		summary: "Check whether native GitHub sign-in is offered alongside the default sign-in methods.",
 		response: SignInOptionsSchema,
@@ -9016,22 +9123,10 @@ const currentEndpoints = {
 		errors: []
 	},
 	"auth.signInOrganizations": signInOrganizations,
-	"auth.signInTestOrganizations": {
-		...signInOrganizations,
-		id: "auth.signInTestOrganizations",
-		path: "/v1/auth/login-test/organization",
-		summary: "List organizations for a sign-in started on the former test page.",
-		errors: [
-			"login_expired",
-			"not_found",
-			"sign_in_unavailable",
-			"cross_origin"
-		]
-	},
 	"auth.logout": {
 		id: "auth.logout",
 		method: "POST",
-		path: "/v1/auth/logout",
+		path: "/ui-api/sign-out",
 		summary: "Sign out: end the session at WorkOS and clear the session cookie.",
 		access: "public",
 		response: LogoutResultSchema,
@@ -9091,6 +9186,7 @@ const currentEndpoints = {
 	},
 	"stripe.webhook": {
 		id: "stripe.webhook",
+		internal: true,
 		method: "POST",
 		path: "/v1/stripe/webhook",
 		summary: "Stripe's webhook events. Signed with Stripe-Signature (HMAC-SHA256 of the timestamp and the raw body); applied once per event id.",
@@ -9108,6 +9204,7 @@ const currentEndpoints = {
 	},
 	"github.webhooks": {
 		id: "github.webhooks",
+		internal: true,
 		method: "POST",
 		path: "/v1/github/webhooks",
 		summary: "GitHub's webhook deliveries. Signed with X-Hub-Signature-256 (HMAC-SHA256 of the raw body); queued under X-GitHub-Delivery and acknowledged at once.",
@@ -9125,7 +9222,7 @@ const currentEndpoints = {
 	"github.installations.get": {
 		id: "github.installations.get",
 		method: "GET",
-		path: "/v1/github/installations/{installation}",
+		path: "/ui-api/github/installations/{installation}",
 		summary: "A GitHub App installation the signed-in person installed or owns: its account, repositories, and the organizations it can be linked to.",
 		access: "session",
 		params: { installation },
@@ -9142,7 +9239,7 @@ const currentEndpoints = {
 	"github.installations.link": {
 		id: "github.installations.link",
 		method: "POST",
-		path: "/v1/github/installations/{installation}/link",
+		path: "/ui-api/github/installations/{installation}/link",
 		summary: "Link an installation to one of the person's organizations (or a new one), enrol its repositories, and claim the free allowance if this account, installation and organization never have.",
 		access: "session",
 		params: { installation },
@@ -9164,11 +9261,12 @@ const currentEndpoints = {
 			"org_slug_taken"
 		]
 	},
-	"orgs.summary": orgsSummary,
+	"orgs.usage": orgsUsage,
+	"orgs.activity": orgsActivity,
 	"orgs.setup": {
 		id: "orgs.setup",
 		method: "GET",
-		path: "/v1/orgs/{org}/setup",
+		path: "/ui-api/orgs/{org}/setup",
 		summary: "Enabled repositories visible to this person and when they last sent a build.",
 		access: "session",
 		permission: readBuilds,
@@ -9183,11 +9281,12 @@ const currentEndpoints = {
 	"orgs.billing.portal": orgsBillingPortal,
 	"orgs.reviewers": orgsReviewers,
 	"orgs.reviewers.resolve": orgsReviewersResolve,
-	"orgs.reviewers.change": orgsReviewersChange,
+	"repos.reviewers.invite": repoInviteReviewer,
+	"orgs.reviewers.revoke": orgsRevokeReviewer,
 	"orgs.departure-preview": {
 		id: "orgs.departure-preview",
 		method: "GET",
-		path: "/v1/orgs/{org}/departure-preview",
+		path: "/ui-api/orgs/{org}/departure-preview",
 		summary: "Review whether the signed-in person can leave this workspace.",
 		access: "session",
 		permission: null,
@@ -9205,7 +9304,7 @@ const currentEndpoints = {
 	"orgs.closure-preview": {
 		id: "orgs.closure-preview",
 		method: "GET",
-		path: "/v1/orgs/{org}/closure-preview",
+		path: "/ui-api/orgs/{org}/closure-preview",
 		summary: "Review an eligible personal workspace before closing access.",
 		access: "session",
 		permission: null,
@@ -9221,12 +9320,18 @@ const currentEndpoints = {
 		]
 	},
 	"orgs.members": orgsMembers,
-	"orgs.members.change": orgsMembersChange,
+	"orgs.invitations": orgsInvitations,
+	"orgs.invitations.create": orgsInvite,
+	"orgs.invitations.cancel": orgsCancelInvitation,
+	"orgs.invitations.resend": orgsResendInvitation,
+	"orgs.members.role": orgsChangeRole,
+	"orgs.members.remove": orgsRemoveMember,
 	"orgs.api-keys": orgsApiKeys,
-	"orgs.api-keys.create": orgsApiKeysCreate,
+	"repos.api-keys.create": orgsApiKeysCreate,
 	"orgs.api-keys.revoke": orgsApiKeysRevoke,
 	"orgs.sso.portal": orgsSsoPortal,
 	"orgs.billing.auto-top-up": orgsBillingAutoTopUp,
+	"orgs.billing.payment-method-setup": orgsPaymentSetup,
 	"repos.suites.list": inRepository(suiteCollection, "repos.suites.list"),
 	"dev.repositories.create": {
 		id: "dev.repositories.create",
@@ -9318,8 +9423,9 @@ const currentEndpoints = {
 };
 /** Previous upload wire URLs for already-installed clients. New clients use /v1/ingest. */
 function previousUpload(endpoint, id, method, path) {
+	const { id: _id, method: _method, path: _path, internal: _internal, ...contract } = endpoint;
 	return {
-		...endpoint,
+		...contract,
 		id,
 		path,
 		method,
@@ -10929,7 +11035,7 @@ function actionDeps() {
 		env: process.env,
 		fetch,
 		sleep: (ms) => setTimeout$1(ms),
-		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9ff85b8728f7ada7834f10db1434813cf5ed805b", ` (node ${process.versions.node}; ${process.platform})`),
+		sdk: sdkHeaders("@visualtests/action", "0.0.0-build.9f3dc3f5b5e1f2edce4539a6af47bdf24759ed5f", ` (node ${process.versions.node}; ${process.platform})`),
 		run: async (command, args) => (await exec(command, [...args])).stdout.trim(),
 		readText: (path) => readFile(path, "utf8"),
 		log: (line) => console.log(line),
